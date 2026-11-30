@@ -16,6 +16,10 @@ internal static class OptionalToolsTests
             string project = Path.Combine(root, "independent-project"), references = Path.GetDirectoryName(typeof(DTMAPI.Abstractions.DtmMod).Assembly.Location)!;
             await Run("new", "codemod", project, "--id", "Test.123-mod", "--references", references);
             Assert(!File.Exists(Path.Combine(project, "dtmapi.author.json")), "New projects have no author proof file.");
+            // 新工程带着给 AI 读的规则；里面的示例代码照抄要能编译。
+            string rules = File.ReadAllText(Path.Combine(project, "AGENTS.md"));
+            int sample = rules.IndexOf("```csharp", StringComparison.Ordinal) + "```csharp".Length;
+            File.WriteAllText(Path.Combine(project, "ModEntry.cs"), rules.Substring(sample, rules.IndexOf("```", sample, StringComparison.Ordinal) - sample));
             await Run("build", project, "-c", "Release");
             string package = Path.Combine(project, "package"), entry = Path.Combine(package, "Content/DTMAPI/Test.123-mod.dll");
             Assert(File.Exists(entry), "Standard MSBuild creates a directly deployable directory.");

@@ -11,104 +11,90 @@ namespace DTMAPI.MoreSaves
     internal sealed class MoreSavesPagingRuntime
     {
         internal const string HarmonyOwner = "DTMAPI.MoreSavesMod.Native";
-        private static MoreSavesPagingRuntime? current;
-        private readonly MoreSavesNativeRuntime capacity;
+        private static MoreSavesPagingRuntime current = null!;
         private readonly Func<string, string, string> translate;
         private readonly IMonitor monitor;
         private readonly Harmony harmony = new Harmony(HarmonyOwner);
-        private readonly List<MethodInfo> targets = new List<MethodInfo>();
-        private readonly Dictionary<GameDataUiState, MoreSavesNativePage> pages = new Dictionary<GameDataUiState, MoreSavesNativePage>();
-        private bool suspended;
-        internal int InstalledPatchCount => targets.Count;
-
-        internal MoreSavesPagingRuntime(MoreSavesNativeRuntime capacity, IMonitor monitor, Func<string, string, string> translate)
-        { this.capacity = capacity; this.monitor = monitor; this.translate = translate; }
-
-        internal bool OwnsNative => !suspended && capacity.OwnsCapacity && capacity.NativeSlotCount == MoreSavesNativeRuntime.ExpandedSlotCount;
+        private readonly Dictionary<GameDataUiState, MoreSavesNativePage?> pages = new Dictionary<GameDataUiState, MoreSavesNativePage?>();
+        internal MoreSavesPagingRuntime(IMonitor monitor, Func<string, string, string> translate)
+        { this.monitor = monitor; this.translate = translate; }
 
         internal void Install()
         {
-            if (current != null) throw new InvalidOperationException("MoreSaves paging already has an owner.");
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(MoreSavesNativePage).TypeHandle);
             current = this;
-            try
-            {
-                Patch("Show", nameof(Show));
-                Patch("Hide", nameof(Close));
-                Patch("Unregister", nameof(Close));
-                Patch("OnDataSlotSelect", nameof(Select));
-                Patch("get_currentSlot", nameof(CurrentSlot));
-                Patch("OnUiUpdate", nameof(Update));
-                Patch("OnConfirm", nameof(Confirm));
-                Patch("OnDelete", nameof(Delete));
-                Patch("OnDuplicate", nameof(Duplicate));
-            }
-            catch { Unpatch(); current = null; throw; }
+            Patch("Show", nameof(Show));
+            Patch("Hide", nameof(Close));
+            Patch("Unregister", nameof(Close));
+            Patch("OnDataSlotSelect", nameof(Select));
+            Patch("OnUiUpdate", nameof(Update));
+            Patch("OnConfirm", nameof(Confirm));
+            Patch("OnDelete", nameof(Delete));
+            Patch("OnDuplicate", nameof(Duplicate));
         }
 
         private void Patch(string method, string callback)
         {
             MethodInfo target = AccessTools.DeclaredMethod(typeof(GameDataUiState), method) ?? throw new MissingMethodException(typeof(GameDataUiState).FullName, method);
-            if (Harmony.GetPatchInfo(target)?.Owners.Contains(HarmonyOwner) == true)
-                throw new InvalidOperationException("MoreSaves found an existing exact Hook owner.");
-            targets.Add(target);
             harmony.Patch(target, prefix: new HarmonyMethod(AccessTools.DeclaredMethod(typeof(MoreSavesPagingRuntime), callback)));
         }
 
-        internal void Suspend()
-        {
-            suspended = true;
-            foreach (MoreSavesNativePage page in pages.Values) page.Suspend();
-        }
-
-        internal void RestoreAndDispose()
-        {
-            // Capacity restoration must succeed before the original panel sees the source again.
-            foreach (MoreSavesNativePage page in pages.Values) page.RestoreNative();
-            Unpatch();
-            pages.Clear();
-            if (ReferenceEquals(current, this)) current = null;
-            monitor.Log("MoreSaves paging removed; original panel and exact Hook owner restored.");
-        }
-
-        private void Unpatch()
-        {
-            foreach (MethodInfo target in targets)
-            {
-                harmony.Unpatch(target, HarmonyPatchType.All, HarmonyOwner);
-                if (Harmony.GetPatchInfo(target)?.Owners.Contains(HarmonyOwner) == true)
-                    throw new InvalidOperationException("MoreSaves could not remove its exact Hook owner.");
-            }
-            targets.Clear();
-        }
-
         private static MoreSavesNativePage? Find(GameDataUiState state) =>
-            current != null && current.pages.TryGetValue(state, out MoreSavesNativePage page) && !page.Restoring ? page : null;
+            current.pages.TryGetValue(state, out var page) ? page : null;
+
+        private static void Report(string callback, Exception ex) =>
+            current.monitor.LogOnce(callback, callback + ": " + ex, LogLevel.Error);
 
         private static bool Show(GameDataUiState __instance)
         {
-            if (current == null || !current.OwnsNative) return true;
             MoreSavesNativePage? page = Find(__instance);
-            if (page == null)
+            try
             {
-                page = new MoreSavesNativePage(__instance, () => current != null && current.OwnsNative, current.translate, current.monitor);
-                current.pages.Add(__instance, page);
+                if (page == null)
+                {
+                    page = new MoreSavesNativePage(__instance, current.translate, current.monitor);
+                    current.pages[__instance] = page;
+                }
+                DolocAPI.gameManager.archiveFileCount = MoreSavesPageSession.PageSize * MoreSavesPageSession.PageCount;
+                page.Show();
+                return false;
             }
-            page.Show();
+            catch (Exception ex)
+            {
+                Report(nameof(Show), ex);
+                if (page == null) return true;
+                current.pages[__instance] = null;
+                page.DiscardControls();
+                // Show 在 PushState 内执行。等原版完成入栈，再退出这个存档页。
+                DolocAPI.DelayFrame(() => DolocAPI.userInput.TryPopState(__instance));
+                return false;
+            }
+        }
+        private static void Close(GameDataUiState __instance)
+        {
+            if (!current.pages.TryGetValue(__instance, out var page)) return;
+            if (page == null) { current.pages.Remove(__instance); return; }
+            try { page.Close(); }
+            catch (Exception ex) { Report(nameof(Close), ex); }
+        }
+        // 页面建好以后原版的存档页从没显示过，它自己的数据是空的。出错时也不交回原版。
+        private static bool Handle(GameDataUiState state, string callback, Action<MoreSavesNativePage> act)
+        {
+            if (!current.pages.TryGetValue(state, out var page)) return true;
+            if (page == null) return false; // 正在退出建到一半的页面。
+            try { act(page); }
+            catch (Exception ex) { Report(callback, ex); }
             return false;
         }
-
-        private static void Close(GameDataUiState __instance) => Find(__instance)?.Close();
-        private static bool Select(GameDataUiState __instance, int index)
-        { MoreSavesNativePage? page = Find(__instance); if (page == null) return true; page.Session.SelectCell(index); return false; }
-        private static bool CurrentSlot(GameDataUiState __instance, ref GameDataSlot __result)
-        { MoreSavesNativePage? page = Find(__instance); if (page == null) return true; __result = page.Panel.GetSlot(page.Session.Cell); return false; }
-        private static bool Update(GameDataUiState __instance)
-        { MoreSavesNativePage? page = Find(__instance); if (page == null) return true; page.UpdateInput(); return false; }
-        private static bool Confirm(GameDataUiState __instance)
-        { MoreSavesNativePage? page = Find(__instance); if (page == null) return true; page.Session.Confirm(); return false; }
-        private static bool Delete(GameDataUiState __instance)
-        { MoreSavesNativePage? page = Find(__instance); if (page == null) return true; page.Session.Delete(); return false; }
-        private static bool Duplicate(GameDataUiState __instance)
-        { MoreSavesNativePage? page = Find(__instance); if (page == null) return true; page.Session.Duplicate(); return false; }
+        private static bool Select(GameDataUiState __instance, int index) =>
+            Handle(__instance, nameof(Select), page => page.Session.SelectCell(index));
+        private static bool Update(GameDataUiState __instance) =>
+            Handle(__instance, nameof(Update), page => page.UpdateInput());
+        private static bool Confirm(GameDataUiState __instance) =>
+            Handle(__instance, nameof(Confirm), page => page.Session.Confirm());
+        private static bool Delete(GameDataUiState __instance) =>
+            Handle(__instance, nameof(Delete), page => page.Session.Delete());
+        private static bool Duplicate(GameDataUiState __instance) =>
+            Handle(__instance, nameof(Duplicate), page => page.Session.Duplicate());
     }
 }

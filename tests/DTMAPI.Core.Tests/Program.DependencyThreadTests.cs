@@ -40,7 +40,7 @@ namespace DTMAPI.UnitTests
                 cleanup.Patches.Add(platformPatch);
                 fixture.GetField("OnPatch")!.SetValue(null, new Action<MethodInfo>(method => cleanup.Patches.Add(method)));
                 runtime = new DtmApiRuntime(new FakeHost(game), configMenuApi: null, cleanup);
-                runtime.Start();
+                runtime.Start(string.Empty);
                 Assert((int)fixture.GetField("EntryThread")!.GetValue(null)! == Thread.CurrentThread.ManagedThreadId &&
                     (int)fixture.GetField("LoadThread")!.GetValue(null)! != Thread.CurrentThread.ManagedThreadId, "Entry waited for an actual worker load without a main-thread rendezvous.");
                 Assert((int)fixture.GetField("LoadCallbackThread")!.GetValue(null)! == (int)fixture.GetField("LoadThread")!.GetValue(null)!, "The actual CLR callback ran on the worker thread.");
@@ -57,18 +57,13 @@ namespace DTMAPI.UnitTests
                     "Shared and platform patches are preserved.");
                 Assert(runtime.ModRegistry.IsLoaded("Binding.Shared") && !runtime.ModRegistry.IsLoaded("Binding.SharedFailed") && runtime.OwnerRequiresRestart("Binding.SharedFailed"),
                     "The survivor stays loaded; failed shared cleanup requires restart.");
-                var sharedCleanup = runtime.CleanupModOwnerParticipants("Binding.SharedFailed", ModOwnerCleanupReason.EntryFailed);
-                Assert(sharedCleanup.RemainingResources == 1 && sharedCleanup.FailureCount == 1, "Shared patches are reported as incomplete cleanup.");
-                cleanup.Fail = true;
-                Assert(runtime.CleanupModOwnerParticipants("Binding.SharedFailed", ModOwnerCleanupReason.EntryFailed).FailureCount == 1,
-                    "A patch cleanup callback failure is reported at the Mod cleanup boundary.");
-                cleanup.Fail = false;
+                Assert(runtime.Diagnostics.GetErrors().Any(error => error.Owner == "Binding.SharedFailed"), "Shared patch cleanup is reported to the failed Mod.");
                 int calls = cleanup.Calls;
-                runtime.NotifyRuntimeShutdown("binding-test"); runtime = null;
+                runtime.NotifyRuntimeShutdown(); runtime = null;
                 Assert(cleanup.Calls == calls && cleanup.Patches.Count == 2, "Process shutdown does not inspect or unpatch Mod Harmony patches.");
                 fixture.GetField("OnPatch")!.SetValue(null, null);
             }
-            finally { runtime?.NotifyRuntimeShutdown("binding-test-finally"); RestorePersistentRoot(previous); }
+            finally { runtime?.NotifyRuntimeShutdown(); RestorePersistentRoot(previous); }
         }
         private sealed class BindingPatchCleanup : IModPatchCleanup
         {
@@ -79,7 +74,7 @@ namespace DTMAPI.UnitTests
             internal readonly List<MethodInfo> Patches = new List<MethodInfo>();
             internal readonly List<MethodInfo> Removed = new List<MethodInfo>();
             public static void PlatformPatch() { }
-            public ModOwnerCleanupParticipantResult RemovePatches(IReadOnlyCollection<Assembly> exclusive, IReadOnlyCollection<Assembly> shared, string ownerHint)
+            public ModPatchCleanupResult RemovePatches(IReadOnlyCollection<Assembly> exclusive, IReadOnlyCollection<Assembly> shared, string ownerHint)
             {
                 Assert(Thread.CurrentThread.ManagedThreadId == mainThread, "Patch cleanup is main-thread only.");
                 Calls++;
@@ -88,7 +83,7 @@ namespace DTMAPI.UnitTests
                 Removed.AddRange(owned);
                 int count = Patches.RemoveAll(p => owned.Contains(p));
                 int remaining = Patches.Count(p => shared.Contains(p.Module.Assembly));
-                return new ModOwnerCleanupParticipantResult(count, remaining, remaining == 0 ? 0 : 1, "test cleanup");
+                return new ModPatchCleanupResult(count, remaining, remaining == 0 ? 0 : 1, "test cleanup");
             }
         }
     }

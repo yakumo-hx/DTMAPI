@@ -24,9 +24,7 @@ namespace DTMAPI.Modules.Audio
         }
         private readonly Dictionary<object, Request> current = new Dictionary<object, Request>();
         private readonly ConcurrentQueue<Tuple<Request, SoundEndReceipt>> receipts = new ConcurrentQueue<Tuple<Request, SoundEndReceipt>>();
-        private readonly Action<string> log;
         private long sequence, session;
-        internal MusicRequests(Action<string> log) { this.log = log; }
         internal bool HasNativeCurrent => current.Values.Any(r => r.Accepted && r.Voice == null);
         internal bool HasPendingCancellation => current.Values.Any(r => r.Cancelled && r.Accepted && r.Voice != null);
         internal Request Begin(object manager, string logical, Action<SoundEndReceipt> complete, Action? releaseCancelled = null)
@@ -34,7 +32,6 @@ namespace DTMAPI.Modules.Audio
             Cancel(manager);
             var request = new Request(manager, logical, ++sequence, session, complete, releaseCancelled);
             current[manager] = request;
-            log("MusicRequest request=" + request.Id + "; session=" + session + "; logical=" + logical);
             return request;
         }
         internal bool Eligible(Request request) => !request.Cancelled && !request.Delivered && request.Session == session &&
@@ -53,7 +50,6 @@ namespace DTMAPI.Modules.Audio
         {
             if (!Eligible(request) || playingId == 0) { Cancel(request); return false; }
             request.PlayingId = playingId; request.Voice = voice; request.Accepted = true;
-            log("MusicAccepted request=" + request.Id + "; playing=" + playingId + "; owned=" + (voice != null));
             return true;
         }
         internal void Observe(Request request, SoundEndReceipt receipt) => receipts.Enqueue(Tuple.Create(request, receipt));
@@ -82,7 +78,6 @@ namespace DTMAPI.Modules.Audio
             // This observation only invalidates request eligibility; it sends
             // no second native stop and never substitutes an envelope/clock.
             Cancel(manager);
-            log("MusicStop fade=" + fade + "; route=P; forwarded=0");
         }
         internal void Pump()
         {
@@ -91,8 +86,6 @@ namespace DTMAPI.Modules.Audio
                 var request = entry.Item1; var receipt = entry.Item2;
                 bool accepted = request.Accepted && Eligible(request) && receipt.Type == SoundEndReceipt.EndOfEvent &&
                     receipt.PlayingId != 0 && receipt.PlayingId == request.PlayingId;
-                log("MusicEnd request=" + request.Id + "; logical=" + request.Logical + "; playing=" + receipt.PlayingId +
-                    "; expected=" + request.PlayingId + "; delivered=" + accepted);
                 if (!accepted) continue;
                 request.Delivered = true; current.Remove(request.Manager);
                 request.Complete(receipt);
@@ -104,7 +97,6 @@ namespace DTMAPI.Modules.Audio
                 // Failure retains this request for the next pump/retry.
                 request.ReleaseCancelled?.Invoke();
                 if (current.TryGetValue(request.Manager, out var active) && ReferenceEquals(active, request)) current.Remove(request.Manager);
-                log("MusicCancelled request=" + request.Id + "; logical=" + request.Logical + "; playing=" + request.PlayingId);
             }
         }
     }

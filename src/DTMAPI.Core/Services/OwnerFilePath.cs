@@ -23,12 +23,11 @@ namespace DTMAPI.Core.Services
             return normalized;
         }
 
-        internal static string Resolve(string root, string key, bool createParents = false)
+        internal static string Resolve(string root, string key)
         {
             string path = Path.GetFullPath(root);
             // 安装目录上方可以是 Proton 盘符映射；只检查根目录及相对路径里的节点。
             CheckNode(path);
-            if (createParents) Directory.CreateDirectory(path);
             foreach (string part in NormalizeKey(key).Split('/'))
             {
                 if (Directory.Exists(path))
@@ -40,10 +39,6 @@ namespace DTMAPI.Core.Services
                 }
                 path = Path.Combine(path, part);
                 CheckNode(path);
-            }
-            if (createParents)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             }
             return path;
         }

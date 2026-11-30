@@ -25,7 +25,7 @@ namespace DTMAPI.UnitTests
                 WriteAtomicProbePackage(game, "Paths.Second", ",\"Dependencies\":[{\"UniqueID\":\"Paths.First\",\"Required\":true}]");
                 AtomicOwnerProbeMod.EntryObserved = helper => helper.Events.GameLoop.GameLaunched += (_, _) => launched.Add(helper.ModManifest.UniqueID);
                 runtime = CreateContentPathRuntime(game, out _);
-                runtime.Start();
+                runtime.Start(string.Empty);
                 Assert(runtime.ModRegistry.IsLoaded("Paths.First") && runtime.ModRegistry.IsLoaded("Paths.Second"), "A linked installation parent must not interrupt loading the remaining Mods.");
                 Assert(launched.SequenceEqual(new[] { "Paths.First", "Paths.Second" }), "Runtime startup reaches GameLaunched for every Mod below the linked parent.");
                 Assert(!runtime.Diagnostics.GetErrors().Any(error => error.Owner == "Paths.First" || error.Owner == "Paths.Second"), "A linked installation parent must not produce content path errors.");
@@ -33,7 +33,7 @@ namespace DTMAPI.UnitTests
             finally
             {
                 AtomicOwnerProbeMod.EntryObserved = null;
-                runtime?.NotifyRuntimeShutdown("linked installation parent test");
+                runtime?.NotifyRuntimeShutdown();
                 RestorePersistentRoot(previous);
                 Directory.Delete(linkedParent);
             }
@@ -56,7 +56,7 @@ namespace DTMAPI.UnitTests
                 Directory.CreateSymbolicLink(linkedContent, outside);
                 AtomicOwnerProbeMod.EntryObserved = helper => helper.Events.GameLoop.GameLaunched += (_, _) => launched.Add(helper.ModManifest.UniqueID);
                 runtime = CreateContentPathRuntime(game, out var catalog);
-                runtime.Start();
+                runtime.Start(string.Empty);
                 Assert(runtime.ModRegistry.IsLoaded("Paths.LinkedContent") && runtime.ModRegistry.IsLoaded("Paths.Follower"), "A rejected content path must preserve the running CodeMod and allow subsequent Mods to load.");
                 Assert(launched.SequenceEqual(new[] { "Paths.LinkedContent", "Paths.Follower" }), "A rejected content path must not prevent startup completion.");
                 Assert(!catalog.Prepared, "A linked content path is rejected before any content module reads it.");
@@ -66,7 +66,7 @@ namespace DTMAPI.UnitTests
             finally
             {
                 AtomicOwnerProbeMod.EntryObserved = null;
-                runtime?.NotifyRuntimeShutdown("content path isolation test");
+                runtime?.NotifyRuntimeShutdown();
                 RestorePersistentRoot(previous);
                 if (linkedContent != null) Directory.Delete(linkedContent);
             }

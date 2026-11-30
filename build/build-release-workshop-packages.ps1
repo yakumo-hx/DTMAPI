@@ -169,10 +169,7 @@ if ($RuntimeOnly -and ($ModsOnly -or $Mod.Count -gt 0)) {
 if (-not $OutputRoot) { $OutputRoot = Join-Path $repo 'dist/workshop-packages' }
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 $products = @(Get-DtmApiReleaseProducts)
-$windowsProduct = $products | Where-Object {
-    [IO.Path]::GetFullPath((Join-Path $script:DtmApiProductSourceRoot $_.sourceRoot)) -eq (Join-Path $repo 'build/runtime-workshop')
-} | Select-Object -First 1
-$multiPlatformProduct = $products | Where-Object {
+$runtimeProduct = $products | Where-Object {
     [IO.Path]::GetFullPath((Join-Path $script:DtmApiProductSourceRoot $_.sourceRoot)) -eq (Join-Path $repo 'build/dtmapi-multiplatform')
 } | Select-Object -First 1
 $releaseMods = @()
@@ -191,11 +188,8 @@ if (-not $RuntimeOnly) {
 }
 $selectedProducts = @(
     if (-not $ModsOnly) {
-        if (-not $windowsProduct -or -not $multiPlatformProduct) {
-            throw 'The release list must include the Windows and multiplatform Runtime packages.'
-        }
-        $windowsProduct
-        $multiPlatformProduct
+        if (-not $runtimeProduct) { throw 'The Runtime package is missing from the release list.' }
+        $runtimeProduct
     }
     foreach ($definition in $releaseMods) {
         $products | Where-Object { $_.sourceRoot -eq $definition.SourceRoot }
@@ -219,42 +213,6 @@ if (-not $ModsOnly) {
     }
 }
 
-function Copy-DtmApiCmdFile {
-    param(
-        [Parameter(Mandatory = $true)] [string] $Source,
-        [Parameter(Mandatory = $true)] [string] $Destination
-    )
-
-    if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) {
-        throw "Missing CMD entry source: $Source"
-    }
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Destination) | Out-Null
-    $text = [System.IO.File]::ReadAllText($Source)
-    if ($text -match '[^\u0000-\u007F]') {
-        throw "CMD entry sources must remain ASCII-only: $Source"
-    }
-    $text = [regex]::Replace($text, "\r?\n", "`r`n")
-    [System.IO.File]::WriteAllText($Destination, $text, [System.Text.Encoding]::ASCII)
-}
-
-function Get-DtmApiWorkshopRuntimeAssemblyReceipts {
-    param(
-        [Parameter(Mandatory = $true)] [string] $PayloadRoot,
-        [Parameter(Mandatory = $true)] [string[]] $FileNames
-    )
-    foreach ($fileName in $FileNames) {
-        $path = Join-Path $PayloadRoot $fileName
-        $item = Get-Item -LiteralPath $path -ErrorAction Stop
-        $fileVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileVersion
-        [ordered]@{
-            FileName = $fileName
-            Length = [long]$item.Length
-            Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
-            FileVersion = $fileVersion
-        }
-    }
-}
-
 function Copy-DtmApiWorkshopComponents {
     param([Parameter(Mandatory = $true)] [string] $PayloadRoot)
 
@@ -271,21 +229,6 @@ function Copy-DtmApiWorkshopComponents {
         $destination = Join-Path $PayloadRoot $component.RelativePath
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $destination))
         Copy-Item -LiteralPath $source -Destination $destination
-        $assembly = if (-not $component.Auxiliary) { [Reflection.AssemblyName]::GetAssemblyName($destination) } else { $null }
-        [ordered]@{
-            ComponentId = $component.Id
-            Distribution = 'dormant-shipped'
-            LoadPolicy = $component.LoadPolicy
-            RelativePath = $component.RelativePath
-            Length = (Get-Item -LiteralPath $destination).Length
-            Sha256 = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
-            AssemblyName = $(if ($assembly) { $assembly.Name } else { '' })
-            AssemblyVersion = $(if ($assembly) { $assembly.Version.ToString() } else { '' })
-            FileVersion = $(if ($assembly) { [Diagnostics.FileVersionInfo]::GetVersionInfo($destination).FileVersion } else { '' })
-            TargetFramework = $component.TargetFramework
-            DefaultLoadState = 'dormant'
-            IncludedInDownloadPackage = $true
-        }
     }
 }
 
@@ -306,15 +249,13 @@ try {
     }
 
     if (-not $ModsOnly) {
-        $runtimePackage = Join-Path $OutputRoot $windowsProduct.uploadFolder
+        $runtimePackage = Join-Path $OutputRoot $runtimeProduct.uploadFolder
         [void][IO.Directory]::CreateDirectory($runtimePackage)
-        $runtimeSource = Join-Path $script:DtmApiProductSourceRoot $windowsProduct.sourceRoot
-        foreach ($entry in [DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::WindowsEntries) {
-            Copy-DtmApiCmdFile -Source (Join-Path "$PSScriptRoot/dtmapi-multiplatform" $entry) -Destination (Join-Path $runtimePackage $entry)
-        }
+        $layout = [DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]
+        $runtimeSource = Join-Path $script:DtmApiProductSourceRoot $runtimeProduct.sourceRoot
         $brandingRoot = Join-Path $AssetRoot 'branding'
-        Copy-Item -LiteralPath (Join-Path $brandingRoot 'dtmapi-icon.png') -Destination (Join-Path $runtimePackage 'icon.png')
-        Copy-Item -LiteralPath (Join-Path $brandingRoot 'dtmapi-preview.png') -Destination (Join-Path $runtimePackage 'preview.png')
+        Copy-Item -LiteralPath (Join-Path $brandingRoot 'dtmapi-icon.png') -Destination (Join-Path $runtimePackage $layout::Icon)
+        Copy-Item -LiteralPath (Join-Path $brandingRoot 'dtmapi-preview.png') -Destination (Join-Path $runtimePackage $layout::Preview)
 
         $bootstrapArchive = Join-Path $runtimePackage ([DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::BepInExArchive)
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $bootstrapArchive))
@@ -328,34 +269,17 @@ try {
         $brandingDestination = Join-Path $payloadRoot ([DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::BrandingFile)
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $brandingDestination))
         Copy-Item -LiteralPath (Join-Path $brandingRoot 'dtmapi-icon.png') -Destination $brandingDestination
-        $runtimeAssemblyReceipts = @(Get-DtmApiWorkshopRuntimeAssemblyReceipts -PayloadRoot $runtimePayload -FileNames $runtimeFiles)
-        $componentReceipts = @(Copy-DtmApiWorkshopComponents -PayloadRoot $payloadRoot)
-        $manifest = New-DtmApiReleaseManifest -RepoRoot $repo -PackageKind 'workshop-runtime' -IncludedAssemblies $runtimeAssemblyReceipts -OptionalComponents $componentReceipts -BundledMods @() -BuildCommit $runtimeBuildCommit.Substring(0, 12)
+        Copy-DtmApiWorkshopComponents -PayloadRoot $payloadRoot
+        $manifest = [ordered]@{ DTMAPIVersion = $script:DtmApiReleaseVersion; BuildCommit = $runtimeBuildCommit }
         Write-Utf8NoBomJson -Path (Join-Path $runtimePackage ([DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::ReleaseManifest)) -Value $manifest
-        $runtimeInfo = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $runtimeSource 'info.json') | ConvertFrom-Json
+        $runtimeInfo = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $runtimeSource $layout::Info) | ConvertFrom-Json
         $runtimeInfo | Add-Member -NotePropertyName version -NotePropertyValue $script:DtmApiReleaseVersion -Force
-        Write-Utf8NoBomJson -Path (Join-Path $runtimePackage 'info.json') -Value $runtimeInfo
+        Write-Utf8NoBomJson -Path (Join-Path $runtimePackage $layout::Info) -Value $runtimeInfo
 
-        $hostBuild = Join-Path $buildRoot 'installer-hosts'
-        & "$PSScriptRoot/build-multiplatform-runtime-installer.ps1" -OutputRoot $hostBuild | Out-Host
-        & "$PSScriptRoot/build-dtmapi-multiplatform-package.ps1" -SourceKind Candidate -AcceptedPackageRoot $runtimePackage -HostBuildReceiptPath (Join-Path $hostBuild 'installer-build.json') -OutputRoot (Join-Path $OutputRoot $multiPlatformProduct.uploadFolder) -ProductsPath $ProductsPath -ProductSourceRoot $ProductSourceRoot -AssetRoot $brandingRoot | Out-Host
-        if (-not $?) { throw 'Multiplatform Runtime package build failed.' }
-        $multiPlatformPackage = Join-Path $OutputRoot $multiPlatformProduct.uploadFolder
-        $windowsHost = [DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::WindowsHost
-        Copy-Item -LiteralPath (Join-Path $multiPlatformPackage $windowsHost) -Destination (Join-Path $runtimePackage $windowsHost)
-        foreach ($relative in @([DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::MultiPlatformManifest, [DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::HostManifest)) {
-            $metadata = Get-Content -LiteralPath (Join-Path $multiPlatformPackage $relative) -Raw -Encoding UTF8 | ConvertFrom-Json
-            $metadata.WorkshopId = [string]$windowsProduct.workshopId
-            if ($metadata.PSObject.Properties['HostArtifacts']) {
-                $metadata.HostArtifacts = @($metadata.HostArtifacts | Where-Object Rid -CEQ 'win-x64')
-                $metadata.DisplayName = [string]$runtimeInfo.name
-                $metadata.ShowNativeTitleEntry = $false
-            }
-            if ($metadata.PSObject.Properties['Hosts']) {
-                $metadata.Hosts = @($metadata.Hosts | Where-Object Rid -CEQ 'win-x64')
-            }
-            Write-Utf8NoBomJson -Path (Join-Path $runtimePackage $relative) -Value $metadata
+        foreach ($name in @($layout::Readme, $layout::LinuxLauncher)) {
+            Copy-Item -LiteralPath (Join-Path $runtimeSource $name) -Destination $runtimePackage
         }
+        & "$PSScriptRoot/build-multiplatform-runtime-installer.ps1" -PackageRoot $runtimePackage -Configuration $Configuration
     }
 
     foreach ($definition in $releaseMods) {
@@ -385,6 +309,7 @@ try {
 
     foreach ($product in $selectedProducts) {
         $controlPath = Join-Path (Join-Path $OutputRoot $product.uploadFolder) 'workshop.json'
+        if ($product.PSObject.Properties['workshopIds']) { continue }
         if ($product.workshopId) {
             Write-Utf8NoBomJson -Path $controlPath -Value @{ workshop_id = [string]$product.workshopId }
         }

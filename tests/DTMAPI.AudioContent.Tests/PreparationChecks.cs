@@ -39,10 +39,11 @@ internal static class PreparationChecks
             Exercise(inputs, definition, cache, decoder, check, logs);
             // A fresh process-equivalent cache reader reuses prepared media even
             // when no decoder executable is available on the warm path.
-            Exercise(inputs, definition, cache, Path.Combine(root, "no-decoder.exe"), check, logs);
+            string bank = Directory.GetFiles(cache, "*.bnk", SearchOption.AllDirectories).Single();
+            using (File.Open(bank, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Exercise(inputs, definition, cache, Path.Combine(root, "no-decoder.exe"), check, logs);
             rows.Add(new { format = format.Item1, duration, peak });
         }
-        check(logs.Count(s => s.StartsWith("StreamPrepare ") && s.Contains("cache=Hot")) == 5, "Every representative ordinary source reused its persistent derived media.");
         foreach (bool stream in new[] { false, true })
         {
             string output = Path.Combine(root, stream ? "prebuilt-stream" : "prebuilt-short");
@@ -133,7 +134,7 @@ internal static class PreparationChecks
     {
         string owner = "Preparation.Owner"; int main = Environment.CurrentManagedThreadId;
         void Guard() { if (Environment.CurrentManagedThreadId != main) throw new InvalidOperationException("WrongThread"); }
-        var driver = new StreamingChecks.FileDriver { Early = true }; using var engine = new AudioEngine(driver, new HashSet<uint>(), logs.Add);
+        var driver = new StreamingChecks.FileDriver { Early = true }; using var engine = AudioTestEngine.Create(driver, logs.Add);
         engine.ConfigureStreaming(cache); engine.ConfigureDecoder(decoder);
         var sources = input.Resources.SelectMany(r => new[] { r.Path }.Concat(r.Media).Concat(r.Dependencies)).Distinct().ToDictionary(path => path,
             path => new StreamingChecks.DiskSource(StreamingChecks.Reference(sourceRoot, Guard, path, owner + "/source")));

@@ -62,7 +62,7 @@ namespace DTMAPI.UnitTests
                 var result = f.Rename.Rename(f.Read(12), "新名", () => true);
                 Check(result.Status == MoreSavesOperationStatus.Failed && f.Read(12).Identity == before && f.Files.Replaces == 0, "loss or unsupported field refuses commit: " + mutation);
             }
-            foreach (string failure in new[] { "write", "replace", "post-read", "post-throw", "post-throw-same-stamp", "owner", "selected", "existing-temp", "stale-file", "active-game", "summary" })
+            foreach (string failure in new[] { "write", "replace", "post-read", "post-throw", "post-throw-same-stamp", "selected", "existing-temp", "stale-file", "active-game", "summary" })
             using (var f = new Fixture())
             {
                 var source = f.Read(12); string original = File.ReadAllText(f.PathFor(12)); bool current = true;
@@ -71,8 +71,7 @@ namespace DTMAPI.UnitTests
                 if (failure == "post-read") f.Files.FailPostRead = true;
                 if (failure == "post-throw") f.Files.ThrowAfterReplace = true;
                 if (failure == "post-throw-same-stamp") { f.Files.ThrowAfterReplace = true; f.Files.PreserveStamp = true; }
-                if (failure == "owner") f.BeforeEncode = () => f.Owner = false;
-                if (failure == "selected") f.BeforeEncode = () => current = false;
+                if (failure == "selected") current = false;
                 if (failure == "existing-temp") File.WriteAllText(f.TempPathFor(12), "not ours");
                 if (failure == "stale-file") File.AppendAllText(f.PathFor(12), " ");
                 if (failure == "active-game") f.AtTitle = false;
@@ -80,7 +79,7 @@ namespace DTMAPI.UnitTests
                 var result = f.Rename.Rename(source, "新名", () => current);
                 bool committed = failure == "post-read" || failure == "post-throw" || failure == "post-throw-same-stamp" || failure == "summary";
                 if (failure == "post-throw-same-stamp") Check(f.Read(12).Identity == source.Identity, "consumed temporary identifies an uncertain replacement even when current attributes did not change");
-                Check(result.Status == (committed ? MoreSavesOperationStatus.CommittedUnverified : failure == "owner" || failure == "selected" || failure == "stale-file" || failure == "active-game" ? MoreSavesOperationStatus.Changed : MoreSavesOperationStatus.Failed), "failure classification: " + failure);
+                Check(result.Status == (committed ? MoreSavesOperationStatus.CommittedUnverified : failure == "selected" || failure == "stale-file" || failure == "active-game" ? MoreSavesOperationStatus.Changed : MoreSavesOperationStatus.Failed), "failure classification: " + failure);
                 Check(File.ReadAllText(f.PathFor(12)) == (committed ? JsonConvert.SerializeObject(MoreSavesArchiveDocument.WithName(original, "新名")) : original + (failure == "stale-file" ? " " : "")), "exact current retained according to real commit: " + failure);
                 Check(f.Files.Replaces <= 1, "no retry: " + failure);
                 if (failure == "existing-temp") Check(File.ReadAllText(f.TempPathFor(12)) == "not ours", "foreign native temporary retained");
@@ -92,7 +91,6 @@ namespace DTMAPI.UnitTests
             h.Session.EditName("旧稿"); h.Session.Close(); h.Session.Rename(); Check(h.Calls == 0 && h.Session.DraftName == "", "closed UI cannot commit a late action");
             h.Session.Open(); h.Session.EditName("新名"); h.Stale = true; h.Session.Rename(); Check(h.Calls == 0, "file replaced since selection rejects rename");
             h.Stale = false; h.Session.Rename(); Check(h.Calls == 1 && h.LastIndex == 0 && h.LastName == "新名" && h.Session.DraftName == "", "explicit action binds selected target and refreshes one card");
-            h.Session.EditName("旧稿"); h.Owner = false; h.Session.Rename(); Check(h.Calls == 1, "withdrawn Owner refuses action");
             h = new PageHost(); h.Availability = ArchiveAvailability.Empty; h.Session.Open(); h.Session.EditName("新名"); h.Session.Rename(); Check(h.Calls == 0, "empty slot has no rename");
             h = new PageHost(); h.Availability = ArchiveAvailability.Unavailable; h.Session.Open(); h.Session.EditName("新名"); h.Session.Rename(); Check(h.Calls == 0, "unavailable summary has no rename");
             h = new PageHost(); h.Session.Open(); h.FailReadAfterRename = true; h.Session.EditName("准确摘要"); h.Session.Rename();
@@ -126,13 +124,11 @@ namespace DTMAPI.UnitTests
             internal readonly string Root = Path.Combine(Path.GetTempPath(), "dtmapi-s22-" + Guid.NewGuid().ToString("N"));
             internal readonly Files Files = new Files();
             internal readonly MoreSavesArchiveRename Rename;
-            internal bool Owner = true, AtTitle = true, WrongSummary;
+            internal bool AtTitle = true, WrongSummary;
             internal int DecodeCalls;
-            internal Action? BeforeEncode;
             internal Func<string, string>? AfterEncode;
             internal Fixture() { Directory.CreateDirectory(Root); SetJson(Json); Rename = new MoreSavesArchiveRename(this, Files); }
             internal void SetJson(string json) => File.WriteAllText(PathFor(12), json);
-            public bool OwnsStorage => Owner;
             public bool CanRename => AtTitle;
             public int NameLimit => 8;
             public string DefaultName => "默认";
@@ -142,7 +138,7 @@ namespace DTMAPI.UnitTests
             public string PrevPathFor(int index, int previous) => PathFor(index) + ".prev" + previous;
             public string BackupPathFor(int index) => PathFor(index) + ".bak";
             public string Decode(string text) { DecodeCalls++; return text; }
-            public string EncodeDocument(object document) { BeforeEncode?.Invoke(); string json = JsonConvert.SerializeObject(document); return AfterEncode?.Invoke(json) ?? json; }
+            public string EncodeDocument(object document) { string json = JsonConvert.SerializeObject(document); return AfterEncode?.Invoke(json) ?? json; }
             public MoreSavesArchive Read(int index)
             {
                 if (Files.FailPostRead && Files.target == PathFor(index)) throw new IOException("fixture summary read after rename failed");
@@ -157,13 +153,13 @@ namespace DTMAPI.UnitTests
         private sealed class PageHost : IMoreSavesPageHost
         {
             internal readonly MoreSavesPageSession Session;
-            internal bool Owner = true, Stale, FailReadAfterRename, ReplaceAfterRename;
+            internal bool Stale, FailReadAfterRename, ReplaceAfterRename;
             internal int Calls, LastIndex, Reads, Rendered;
             internal string LastNotice = "";
             internal MoreSavesOperationStatus LastResult;
             internal string LastName = "";
             internal ArchiveAvailability Availability = ArchiveAvailability.Ready;
-            internal PageHost() { Session = new MoreSavesPageSession(this, () => Owner); }
+            internal PageHost() { Session = new MoreSavesPageSession(this); }
             public MoreSavesArchive Read(int i) { Reads++; return new MoreSavesArchive(i, FailReadAfterRename && Calls > 0 ? ArchiveAvailability.Unavailable : Availability, "identity"); }
             public bool Matches(MoreSavesArchive a) => !Stale;
             public void Render(int p, MoreSavesArchive[] a) { }

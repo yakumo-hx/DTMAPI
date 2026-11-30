@@ -18,7 +18,6 @@ namespace DTMAPI.MoreSaves
 
     internal interface IMoreSavesStorageHost
     {
-        bool OwnsStorage { get; }
         string PathFor(int index);
         string BackupPathFor(int index);
         MoreSavesArchive Read(int index);
@@ -52,7 +51,7 @@ namespace DTMAPI.MoreSaves
         {
             int target = -1;
             string? temporary = null;
-            bool attempted = false, committed = false;
+            bool attempted = false;
             try
             {
                 if (!Valid(source, current)) return Result(MoreSavesOperationStatus.Changed, source.Index);
@@ -86,20 +85,14 @@ namespace DTMAPI.MoreSaves
                     // File.Move(source, destination) is the no-overwrite commit, including a target appearing after the check.
                     attempted = true;
                     files.MoveNew(temporary, destination);
-                    committed = true;
                     temporary = null;
-                    string written = files.Stamp(destination, out bool exists);
-                    MoreSavesArchive summary = host.Read(target);
-                    if (!exists || summary.Availability != ArchiveAvailability.Ready || summary.Identity != files.Stamp(destination, out _) ||
-                        files.Stamp(destination, out _) != written || !current() || !host.OwnsStorage)
-                        return Result(MoreSavesOperationStatus.CommittedUnverified, target);
                     return Result(MoreSavesOperationStatus.Success, target);
                 }
             }
             catch (Exception ex)
             {
-                bool uncertain = committed;
-                if (attempted && !committed)
+                bool uncertain = false;
+                if (attempted)
                 {
                     try
                     {
@@ -143,7 +136,7 @@ namespace DTMAPI.MoreSaves
             { return Result(attempted ? MoreSavesOperationStatus.CommittedUnverified : MoreSavesOperationStatus.Failed, source.Index, ex.GetType().Name + ": " + ex.Message); }
         }
 
-        private bool Valid(MoreSavesArchive source, Func<bool> current) => current() && host.OwnsStorage &&
+        private bool Valid(MoreSavesArchive source, Func<bool> current) => current() &&
             source.Availability == ArchiveAvailability.Ready && files.Stamp(host.PathFor(source.Index), out bool exists) == source.Identity && exists;
         private static MoreSavesOperationResult Result(MoreSavesOperationStatus status, int index, string detail = "") => new MoreSavesOperationResult(status, index, detail);
     }

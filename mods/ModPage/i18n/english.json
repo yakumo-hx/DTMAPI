@@ -1,0 +1,16 @@
+{
+  "name": "Mod Page Enhancer",
+  "size": "Grid size",
+  "sizeHint": "Number of columns and rows on the mod page.",
+  "search": "Search name, author or ID",
+  "allSources": "All sources",
+  "local": "Local",
+  "workshop": "Workshop",
+  "ascending": "Name A–Z",
+  "descending": "Name Z–A",
+  "priority": "Load priority",
+  "large": "Large · 4 × 4",
+  "medium": "Medium · 5 × 5",
+  "small": "Small · 6 × 6",
+  "allTags": "All tags"
+}

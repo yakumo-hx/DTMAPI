@@ -18,7 +18,6 @@ namespace DTMAPI.Core.Manifesting
         }
 
         public ManagedModIdentity Identity { get; }
-        public string IdentityName => IsCodeMod ? "CodeMod" : "ContentPack";
         public string ExpectedHarmonyOwner { get; }
         public bool IsCodeMod => Identity == ManagedModIdentity.CodeMod;
         public bool IsContentPack => Identity == ManagedModIdentity.ContentPack;

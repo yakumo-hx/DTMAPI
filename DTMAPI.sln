@@ -63,8 +63,6 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DTMAPI.FishBreeding.Tests",
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DTMAPI.OneActionComplete.Tests", "tests\DTMAPI.OneActionComplete.Tests\DTMAPI.OneActionComplete.Tests.csproj", "{3C56296E-42F9-476E-BC67-5F443CC74AB5}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DTMAPI.MonsterContent", "src\DTMAPI.MonsterContent\DTMAPI.MonsterContent.csproj", "{7CF71C9A-5D89-4C61-842C-6A93FB72672A}"
-EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DTMAPI.AudioContent", "src\DTMAPI.AudioContent\DTMAPI.AudioContent.csproj", "{2F9029F0-4A39-4AE5-A823-D36BC958210F}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DTMAPI.AudioContent.Tests", "tests\DTMAPI.AudioContent.Tests\DTMAPI.AudioContent.Tests.csproj", "{5A2DD9E8-28E9-45DE-9B9D-8155B0773F40}"
@@ -204,10 +202,6 @@ Global
 		{3C56296E-42F9-476E-BC67-5F443CC74AB5}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{3C56296E-42F9-476E-BC67-5F443CC74AB5}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{3C56296E-42F9-476E-BC67-5F443CC74AB5}.Release|Any CPU.Build.0 = Release|Any CPU
-		{7CF71C9A-5D89-4C61-842C-6A93FB72672A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{7CF71C9A-5D89-4C61-842C-6A93FB72672A}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{7CF71C9A-5D89-4C61-842C-6A93FB72672A}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{7CF71C9A-5D89-4C61-842C-6A93FB72672A}.Release|Any CPU.Build.0 = Release|Any CPU
 		{2F9029F0-4A39-4AE5-A823-D36BC958210F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{2F9029F0-4A39-4AE5-A823-D36BC958210F}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{2F9029F0-4A39-4AE5-A823-D36BC958210F}.Release|Any CPU.ActiveCfg = Release|Any CPU

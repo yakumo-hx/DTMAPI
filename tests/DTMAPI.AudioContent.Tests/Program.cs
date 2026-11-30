@@ -1,3 +1,4 @@
+using DTMAPI.Abstractions.Internal;
 using DTMAPI.AudioContent.Preparation;
 using System;
 using System.Collections.Generic;
@@ -47,9 +48,14 @@ if (args.Contains("--runtime-startup"))
 }
 if (args.Contains("--preparation"))
 {
-    string preparationOutput = Path.GetFullPath(args[Array.IndexOf(args, "--output") + 1]);
-    var result = PreparationChecks.Run(preparationOutput, args[Array.IndexOf(args, "--decoder") + 1], args[Array.IndexOf(args, "--inputs") + 1], Wav(2, 48000, .6), Check, Throws);
-    File.WriteAllText(Path.Combine(preparationOutput, "preparation.json"), JsonSerializer.Serialize(new { checks, result }, new JsonSerializerOptions { WriteIndented = true }));
+    int at = Array.IndexOf(args, "--output");
+    string preparationOutput = at >= 0 ? Path.GetFullPath(args[at + 1]) : Directory.CreateTempSubdirectory("dtmapi-preparation-").FullName;
+    try
+    {
+        var result = PreparationChecks.Run(preparationOutput, args[Array.IndexOf(args, "--decoder") + 1], args[Array.IndexOf(args, "--inputs") + 1], Wav(2, 48000, .6), Check, Throws);
+        if (at >= 0) File.WriteAllText(Path.Combine(preparationOutput, "preparation.json"), JsonSerializer.Serialize(new { checks, result }, new JsonSerializerOptions { WriteIndented = true }));
+    }
+    finally { if (at < 0) Directory.Delete(preparationOutput, true); }
     Console.WriteLine("Preparation checks passed: " + checks); return;
 }
 if (args.Contains("--music-events"))
@@ -72,8 +78,12 @@ if (args.Contains("--streaming"))
     int at = Array.IndexOf(args, "--output");
     string streamOutput = at >= 0 ? Path.GetFullPath(args[at + 1]) : Path.Combine(Path.GetTempPath(), "dtmapi-streaming-" + Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(streamOutput);
-    var result = StreamingChecks.Run(streamOutput, Check, Throws);
-    File.WriteAllText(Path.Combine(streamOutput, "streaming.json"), JsonSerializer.Serialize(new { checks, result }, new JsonSerializerOptions { WriteIndented = true }));
+    try
+    {
+        var result = StreamingChecks.Run(streamOutput, Check, Throws);
+        if (at >= 0) File.WriteAllText(Path.Combine(streamOutput, "streaming.json"), JsonSerializer.Serialize(new { checks, result }, new JsonSerializerOptions { WriteIndented = true }));
+    }
+    finally { if (at < 0) Directory.Delete(streamOutput, true); }
     Console.WriteLine("Streaming checks passed: " + checks); return;
 }
 AudioRegistration Input(int events = 1) => new() { Resources = new[] { new AudioResource { Key = "media", Path = "sound.wav" } }, Events = Enumerable.Range(0, events).Select(i => new AudioEvent { Key = "event" + i, Resource = "media", VolumeDb = i == 0 ? -12.0412f : -2.4987747f, ReplaceNativeEvent = "PLAY_RESOURCE_PAPER_BOX" }).ToArray() };
@@ -123,7 +133,7 @@ foreach (string stage in new[] { "unload", "cancel", "unregister", "destroy" })
 }
 var logs = new List<string>();
 {
-    var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), logs.Add);
+    var driver = new Fake(); using var engine = AudioTestEngine.Create(driver, logs.Add);
     var source = new Source(Wav());
     var input = Input(2);
     using var a = engine.Register("Z.Earlier", 10, input, _ => source, () => { });
@@ -142,33 +152,33 @@ var logs = new List<string>();
     Check(driver.Loads == 1 && engine.Snapshot("Z.Earlier").VoiceCount == 0 && driver.Emitters.Count == 0, "100 deterministic starts/ends reuse one loaded Bank and return voices to zero.");
     var later = Input(); later.Events[0].VolumeDb = -0.915149811f;
     using var b = engine.Register("A.Later", 20, later, _ => source, () => { }); engine.Tick(true);
-    Check(engine.TryReplace("PLAY_RESOURCE_PAPER_BOX", 1000, out reason) && reason.Contains("owner=A.Later"), "Core rank wins independently of owner lexicographic order.");
+    Check(engine.TryReplace("PLAY_RESOURCE_PAPER_BOX", 1000, out _) && engine.Snapshot("A.Later").VoiceCount == 1, "Core rank wins independently of owner lexicographic order.");
     b.Dispose();
-    Check(engine.TryReplace("PLAY_RESOURCE_PAPER_BOX", 2000, out reason) && reason.Contains("owner=Z.Earlier") && reason.Contains("event=event1"), "Withdrawing the winner recomputes the surviving owner and its last declaration.");
+    Check(engine.TryReplace("PLAY_RESOURCE_PAPER_BOX", 2000, out _) && driver.Gains.Values.Any(g => Math.Abs(g - .75f) < 1e-6f), "Withdrawing the winner recomputes the surviving owner and its last declaration.");
     Check(!engine.TryReplace("STOP_ALL", 2001, out _) && !engine.TryReplace("PLAY_RESOURCE_PAPER_BOX_BROKEN", 2001, out _), "STOP and adjacent paper-box broken events are isolated.");
     a.Dispose(); Check(driver.Empty && engine.CountOwnerResources("Z.Earlier") == 0, "Last batch withdrawal releases shared media after its voices.");
 }
 {
-    var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), logs.Add);
+    var driver = new Fake(); using var engine = AudioTestEngine.Create(driver, logs.Add);
     var source = new Source(Wav()); var input = Input(2);
     input.Resources = new[] { input.Resources[0], new AudioResource { Key = "same", Path = "same.wav" } }; input.Events[1].Resource = "same";
     using var lease = engine.Register("Same.Owner", 1, input, _ => source, () => { }); engine.Tick(true);
     Check(driver.Loads == 1 && engine.Snapshot("Same.Owner").MediaCount == 1, "Content identity, rather than file name or resource key, shares the media body.");
 }
 {
-    var source = new Source(Wav()) { Length = PcmWav.MaxBytes + 1L }; var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), logs.Add);
+    var source = new Source(Wav()) { Length = PcmWav.MaxBytes + 1L }; var driver = new Fake(); using var engine = AudioTestEngine.Create(driver, logs.Add);
     Throws(() => engine.Register("A", 1, Input(), _ => source, () => { }), "Oversized input rejects before allocation.");
     Check(source.Reads == 0 && driver.Loads == 0, "Rejected metadata never reads WAV arrays or loads native memory.");
 }
 {
-    var source = new Source(Wav()); var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), logs.Add);
+    var source = new Source(Wav()); var driver = new Fake(); using var engine = AudioTestEngine.Create(driver, logs.Add);
     bool alive = true;
     using var lease = engine.Register("Guard", 1, Input(), _ => source, () => { if (!alive) throw new ObjectDisposedException("owner"); });
     alive = false; engine.Tick(true);
     Check(engine.Snapshot("Guard").State == AudioPreparationState.Failed && source.Reads == 0 && driver.Loads == 0, "Closing the owner before preparation cannot publish late resources.");
 }
 {
-    var source = new Source(Wav()) { Corrupt = true }; var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), logs.Add);
+    var source = new Source(Wav()) { Corrupt = true }; var driver = new Fake(); using var engine = AudioTestEngine.Create(driver, logs.Add);
     using var lease = engine.Register("Retry", 1, Input(), _ => source, () => { }); engine.Tick(true);
     Check(engine.Snapshot("Retry").State == AudioPreparationState.Failed && !engine.TryReplace("PLAY_RESOURCE_PAPER_BOX", 0, out _), "Bad WAV is diagnosed and preserves native fallback.");
     int reads = source.Reads; for (int i = 0; i < 20; i++) engine.Tick(true); Check(source.Reads == reads, "A failed resource does not retry media I/O every frame.");
@@ -178,6 +188,54 @@ var logs = new List<string>();
     Throws(lease.Dispose, "Failed owner withdrawal remains retryable.");
     Check(engine.CountOwnerResources("Retry") > 0 && !engine.TryReplace("PLAY_RESOURCE_PAPER_BOX", 1, out _), "A closing batch is removed from arbitration but retains cleanup resources.");
     lease.Dispose(); Check(driver.Empty, "Retry finishes the exact failed withdrawal.");
+}
+{
+    var diagnostics = new DTMAPI.Core.Diagnostics.DiagnosticsService(new DTMAPI.Core.Runtime.RuntimePaths(".", "."));
+    var driver = new Fake();
+    var warnings = new List<string>();
+    using var engine = new AudioEngine(driver, new HashSet<uint>(), diagnostics.RecordErrorOnce, (key, _) => warnings.Add(key));
+    var invalid = Input(2);
+    invalid.Resources = new[] { new AudioResource { Key = "media", Path = "left/sound.wav" }, new AudioResource { Key = "right", Path = "right/sound.wav" } };
+    invalid.Events[1].Resource = "right";
+    using var bad = engine.Register("Bad", 1, invalid, _ => new Source(Wav()) { Corrupt = true }, () => { });
+    engine.Tick(true);
+    bad.RetryPreparation();
+    engine.Tick(true);
+    var errors = diagnostics.GetErrors();
+    Check(errors.Count == 2 && invalid.Resources.All(file => errors.Count(e => e.Owner == "Bad" && e.Message.Contains(file.Path)) == 1),
+        "Two files with the same preparation error keep separate Mod diagnostics across retries.");
+
+    var input = Input(2);
+    input.Events[1].Use = AudioUse.Music;
+    input.Events[1].Route = AudioRoute.Music;
+    input.Events[1].ReplaceNativeEvent = "PLAY_BGM_23";
+    using var good = engine.Register("Good", 2, input, _ => new Source(Wav()), () => { });
+    engine.Tick(true);
+    for (int i = 0; i < 64; i++) good.GetSound("event0").Play();
+    Check(!engine.TryReplace("PLAY_RESOURCE_PAPER_BOX", 100, out _) &&
+        engine.TryPlayMusic("PLAY_BGM_23", _ => { }, () => { }, out _) == null &&
+        engine.Snapshot("Good").VoiceCount == 64 && warnings.Count == 0 && diagnostics.GetErrors().Count == 2,
+        "Full voice capacity leaves effect and music replacements to the game without reporting an error.");
+    driver.End(driver.Callbacks.Keys.First());
+    engine.Tick(true);
+    driver.Fail = "play";
+    Check(!engine.TryReplace("PLAY_RESOURCE_PAPER_BOX", 101, out _) && warnings.Count == 1,
+        "A real native failure following a full voice budget still reports the replacement failure.");
+    Check(engine.TryReplace("PLAY_RESOURCE_PAPER_BOX", 102, out _), "A freed voice can play the replacement again.");
+    good.Dispose();
+    var names = Input(2);
+    names.Events[0].Key = "Box";
+    names.Events[1].Key = "box";
+    using var named = engine.Register("Good", 2, names, _ => new Source(Wav()), () => { });
+    engine.Tick(true);
+    warnings.Clear();
+    foreach (string name in new[] { "Box", "Box", "box" })
+    {
+        driver.Fail = "play";
+        ((IAudioNativeSound)named.GetSound(name)).TryPost(103, null, out _);
+    }
+    Check(warnings.Count == 3 && warnings[0] == warnings[1] && !StringComparer.OrdinalIgnoreCase.Equals(warnings[0], warnings[2]),
+        "Repeated failures use one monitor key while ordinal-distinct events keep separate keys.");
 }
 ModuleChecks.Run(Check, Throws, () => Wav());
 string validJson = "{\"resources\":[{\"key\":\"manbo\",\"path\":\"assets/manbo.wav\"}],\"events\":[{\"key\":\"box\",\"resource\":\"manbo\",\"use\":\"effect\",\"replaceNativeEvent\":\"PLAY_RESOURCE_PAPER_BOX\",\"volumeDb\":1,\"minimumIntervalMs\":50}]}";
@@ -193,7 +251,7 @@ foreach (string[] keys in new[] { new[] { "轻声", "重声" }, new[] { "Box", "
         string.Join(",", keys.Select((key, i) => "{\"key\":\"" + key + "\",\"resource\":\"shared\",\"use\":\"effect\",\"volumeDb\":" + (i == 0 ? "-12.0412" : "-2.4987747") + ",\"replaceNativeEvent\":\"PLAY_RESOURCE_PAPER_BOX\"}")) + "]}";
     var input = AudioContentReader.Parse(json);
     Check(input.Events.Select(e => e.Key).SequenceEqual(keys), "JSON preserves distinct accepted Unicode/case event identities.");
-    var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), logs.Add);
+    var driver = new Fake(); using var engine = AudioTestEngine.Create(driver, logs.Add);
     using var lease = engine.Register("Key.Owner", 1, input, _ => new Source(Wav()), () => { });
     engine.Tick(true); var snapshot = engine.Snapshot("Key.Owner");
     Check(snapshot.State == AudioPreparationState.Ready && snapshot.BankCount == 1 && snapshot.MediaCount == 1 && driver.Loads == 1, "Accepted key pairs prepare together and share one media/Bank.");
@@ -202,14 +260,13 @@ foreach (string[] keys in new[] { new[] { "轻声", "重声" }, new[] { "Box", "
     first.Stop(); driver.End(driver.Stopped.Single()); engine.Tick(true);
     Check(first.HasEnded && !second.HasEnded && engine.Snapshot("Key.Owner").VoiceCount == 1, "Stopping the first accepted key cannot end the second key's voice.");
     foreach (uint id in driver.Callbacks.Keys.ToArray()) driver.End(id); engine.Tick(true);
-    Check(engine.TryReplace("PLAY_RESOURCE_PAPER_BOX", 1000, out var selected) && selected.Contains("event=" + keys[1]), "Ordinal public lookup and last declaration still select the exact accepted key.");
+    Check(engine.TryReplace("PLAY_RESOURCE_PAPER_BOX", 1000, out _) && driver.Gains.Values.Any(g => Math.Abs(g - .75f) < 1e-6f), "Ordinal public lookup and last declaration still select the exact accepted key.");
     if (keys[0] == "Box") Throws(() => lease.GetSound("BOX").Play(0f), "Public event lookup remains ordinal rather than inheriting native case folding.");
     foreach (uint id in driver.Callbacks.Keys.ToArray()) driver.End(id); engine.Tick(true); lease.Dispose();
     Check(driver.Empty, "Accepted key pair withdraws its shared media and all independent voices.");
 }
 E21Checks.Run(Check, Throws, () => Wav());
 VolumeChecks.Run(Check, Throws, () => Wav());
-MonsterChecks.Run(Check, Throws, () => Wav());
 MusicChecks.Run(Check, Throws, () => Wav());
 int dailyAt = Array.IndexOf(args, "--daily-pack");
 if (dailyAt >= 0) GenericSfxChecks.Run(Check, Throws, () => Wav(), args[dailyAt + 1]);
@@ -218,11 +275,11 @@ if (!string.IsNullOrEmpty(animalFixture)) E21Checks.RunAnimalFixture(animalFixtu
 // Exact old builder vs new builder, same near-limit legal short PCM. This is an
 // offline .NET allocation comparison, not Unity/Wwise native pool attribution.
 byte[] sample = Wav(2, 48000, 10);
-var oldIds = DTMAPI.Modules.Monsters.WwisePcmBank.Ids("Measure.Owner:short", sample);
-_ = DTMAPI.Modules.Monsters.WwisePcmBank.Build(Wav(), oldIds);
+var oldIds = LegacyAudio.WwisePcmBank.Ids("Measure.Owner:short", sample);
+_ = LegacyAudio.WwisePcmBank.Build(Wav(), oldIds);
 _ = WwisePcmBank.Build(Wav(), 11, 12, new[] { new WwisePcmBank.Recipe("measure") });
 long before = GC.GetAllocatedBytesForCurrentThread();
-byte[] oldBank = DTMAPI.Modules.Monsters.WwisePcmBank.Build(sample, oldIds);
+byte[] oldBank = LegacyAudio.WwisePcmBank.Build(sample, oldIds);
 long oldAllocated = GC.GetAllocatedBytesForCurrentThread() - before;
 before = GC.GetAllocatedBytesForCurrentThread();
 byte[] newBank = WwisePcmBank.Build(sample, 11, 12, new[] { new WwisePcmBank.Recipe("measure") });
@@ -244,18 +301,26 @@ if (output != null)
 }
 Console.WriteLine(JsonSerializer.Serialize(report)); Console.WriteLine("Common audio checks passed: " + checks);
 
+internal static class AudioTestEngine
+{
+    internal static AudioEngine Create(IOwnedSoundBackend driver, Action<string>? trace = null) =>
+        new AudioEngine(driver, new HashSet<uint>(),
+            (owner, message, detail) => trace?.Invoke(owner + ": " + message + " " + detail),
+            (_, message) => trace?.Invoke(message));
+}
+
 sealed class Source : IAudioSourceReference
 {
     private readonly byte[] bytes;
     internal Source(byte[] bytes) { this.bytes = bytes; Length = bytes.Length; }
     internal long Length; internal int Reads; internal bool Corrupt;
     public string Key => "sound.wav";
-    public OwnerDataResult<long> GetLength() => new(OwnerDataStatus.Found, Length);
-    public OwnerDataResult<byte[]> ReadBytes(int maximumBytes)
+    public PackageFileResult<long> GetLength() => new(PackageFileStatus.Found, Length);
+    public PackageFileResult<byte[]> ReadBytes(int maximumBytes)
     {
         Reads++;
-        if (Length > maximumBytes) return new(OwnerDataStatus.IoError, null);
-        return new(OwnerDataStatus.Found, Corrupt ? new byte[44] : (byte[])bytes.Clone());
+        if (Length > maximumBytes) return new(PackageFileStatus.IoError, null);
+        return new(PackageFileStatus.Found, Corrupt ? new byte[44] : (byte[])bytes.Clone());
     }
 }
 sealed class Fake : IOwnedSoundBackend

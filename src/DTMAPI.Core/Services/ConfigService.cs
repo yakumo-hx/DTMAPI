@@ -11,12 +11,11 @@ using DTMAPI.Core.Runtime;
 
 namespace DTMAPI.Core.Services
 {
-    internal sealed partial class ConfigService : IConfigHelper
+    internal sealed class ConfigService : IConfigHelper
     {
         private readonly RuntimePaths paths;
         private readonly DiagnosticsService diagnostics;
         private readonly ConfigFileOperations files;
-        private readonly Dictionary<MigrationKey, Delegate> migrations = new Dictionary<MigrationKey, Delegate>();
 
         public ConfigService(RuntimePaths paths, DiagnosticsService diagnostics, ConfigFileOperations? files = null)
         {
@@ -45,7 +44,7 @@ namespace DTMAPI.Core.Services
             }
             catch (Exception ex)
             {
-                diagnostics.RecordError(ownerId, "配置读取失败，保留原文件。", "Path=" + path + "; Error=" + ex);
+                diagnostics.RecordError(ownerId, "配置读取失败，保留原文件。", "config/" + Path.GetFileName(path) + "：" + ex);
                 throw;
             }
 
@@ -61,22 +60,16 @@ namespace DTMAPI.Core.Services
                 try { WriteConfig(ownerId, defaultConfig); }
                 catch (Exception writeEx)
                 {
-                    diagnostics.RecordError(ownerId, "配置已备份，但默认配置写入失败。", "Path=" + path + "; Backup=" + backupPath + "; Error=" + writeEx);
+                    diagnostics.RecordError(ownerId, "配置已备份，但默认配置写入失败。", "config/" + Path.GetFileName(path) + "，备份 config/" + Path.GetFileName(backupPath) + "：" + writeEx);
                     throw;
                 }
                 diagnostics.RecordError(
                     ownerId,
                     "配置 JSON 损坏，已备份并恢复默认配置。",
-                    "Path=" + path + "; Backup=" + backupPath + "; Error=" + ex);
+                    "config/" + Path.GetFileName(path) + "，备份 config/" + Path.GetFileName(backupPath) + "：" + ex);
                 return defaultConfig;
             }
 
-            MigrationKey key = new MigrationKey(ownerId, typeof(TConfig));
-            if (migrations.TryGetValue(key, out Delegate migration) && migration is Action<TConfig> action)
-            {
-                action(config);
-                WriteConfig(ownerId, config);
-            }
             return config;
         }
 
@@ -104,18 +97,6 @@ namespace DTMAPI.Core.Services
             return Path.Combine(paths.ConfigPath, file);
         }
 
-        public void RegisterMigration<TConfig>(IManifest manifest, Action<TConfig> migrate) where TConfig : new()
-        {
-            if (manifest == null)
-                throw new ArgumentNullException(nameof(manifest));
-            if (migrate == null)
-                throw new ArgumentNullException(nameof(migrate));
-            MigrationKey key = GetMigrationKey(manifest, typeof(TConfig));
-            if (migrations.ContainsKey(key))
-                throw new InvalidOperationException("Owner '" + manifest.UniqueID + "' already registered a config migration for '" + (typeof(TConfig).FullName ?? typeof(TConfig).Name) + "'.");
-            migrations.Add(key, migrate);
-        }
-
         internal IConfigHelper CreateOwnerBound(IManifest owner, Action ensureOwnerActive)
         {
             if (owner == null)
@@ -123,52 +104,6 @@ namespace DTMAPI.Core.Services
             if (ensureOwnerActive == null)
                 throw new ArgumentNullException(nameof(ensureOwnerActive));
             return new OwnerBoundConfigHelper(this, owner, ensureOwnerActive);
-        }
-
-        internal int RemoveOwner(string uniqueId)
-        {
-            int removed = 0;
-            foreach (MigrationKey key in migrations.Keys.Where(k => k.OwnerId.Equals(uniqueId ?? string.Empty, StringComparison.OrdinalIgnoreCase)).ToArray())
-            {
-                if (migrations.Remove(key))
-                    removed++;
-            }
-            return removed;
-        }
-
-        internal int CountOwner(string uniqueId)
-        {
-            return migrations.Keys.Count(k => k.OwnerId.Equals(uniqueId ?? string.Empty, StringComparison.OrdinalIgnoreCase));
-        }
-
-        internal int TotalMigrationCount => migrations.Count;
-
-        private static MigrationKey GetMigrationKey(IManifest manifest, Type type) => new MigrationKey(manifest.UniqueID, type);
-
-        private readonly struct MigrationKey : IEquatable<MigrationKey>
-        {
-            public MigrationKey(string ownerId, Type configType)
-            {
-                OwnerId = ownerId ?? string.Empty;
-                ConfigType = configType ?? throw new ArgumentNullException(nameof(configType));
-            }
-
-            public string OwnerId { get; }
-
-            public Type ConfigType { get; }
-
-            public bool Equals(MigrationKey other) =>
-                StringComparer.OrdinalIgnoreCase.Equals(OwnerId, other.OwnerId) && ConfigType == other.ConfigType;
-
-            public override bool Equals(object? obj) => obj is MigrationKey other && Equals(other);
-
-            public override int GetHashCode()
-            {
-                unchecked
-                {
-                    return (StringComparer.OrdinalIgnoreCase.GetHashCode(OwnerId) * 397) ^ ConfigType.GetHashCode();
-                }
-            }
         }
 
         private string BackupInvalidConfig(string path, string ownerId, Exception ex)
@@ -184,7 +119,7 @@ namespace DTMAPI.Core.Services
                 diagnostics.RecordError(
                     ownerId,
                     "配置 JSON 损坏，但备份失败。",
-                    "Path=" + path + "; Backup=" + backupPath + "; ReadError=" + ex + "; BackupError=" + backupEx);
+                    "config/" + Path.GetFileName(path) + "，备份 config/" + Path.GetFileName(backupPath) + "，读取错误：" + ex + "，备份错误：" + backupEx);
                 throw new IOException("Cannot back up invalid config; original preserved: " + path, backupEx);
             }
         }
@@ -243,13 +178,6 @@ namespace DTMAPI.Core.Services
                 EnsureOwner(manifest);
                 ensureOwnerActive();
                 return inner.GetConfigPath(owner);
-            }
-
-            public void RegisterMigration<TConfig>(IManifest manifest, Action<TConfig> migrate) where TConfig : new()
-            {
-                EnsureOwner(manifest);
-                ensureOwnerActive();
-                inner.RegisterMigration(owner, migrate);
             }
 
             private void EnsureOwner(IManifest manifest)

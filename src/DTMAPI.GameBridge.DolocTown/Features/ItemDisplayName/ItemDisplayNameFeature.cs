@@ -19,9 +19,6 @@ namespace DTMAPI.GameBridge.DolocTown
 
         public void RegisterApis(IManifest manifest) =>
             runtime.RegisterRuntimeApi<IItemDisplayNameApi>(manifest, Service, OwnerBoundGameBridgeApis.ForItemDisplayName(Service));
-
-        public void PublishHookStatuses() { }
-        public void Update() { }
         public void SaveLoaded(bool isNewGame) { }
         public void ReturnedToTitle() { }
     }

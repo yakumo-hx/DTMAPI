@@ -5,6 +5,8 @@ namespace DTMAPI.Core.Services
 {
     public sealed partial class UiRuntimeService
     {
+        internal Action<string, Action>? TrackEntryRegistration { get; set; }
+
         internal DtmModalOpenResult OpenOwnerBoundModal(string menuId, string ownerId, Action ensureRuntimeThread)
         {
             string menu = string.IsNullOrWhiteSpace(menuId) ? "DTMAPI.Custom" : menuId.Trim();
@@ -22,12 +24,9 @@ namespace DTMAPI.Core.Services
             ActiveMenuId = menu;
             ActiveMenuOwnerId = owner;
             IsOpen = true;
-            opened(menu);
-            // EventManager isolates subscriber exceptions. A successful dispatch still
-            // may have closed, replaced or deactivated this exact occupancy.
-            return IsModalSessionOpen(menu, owner, sequence)
-                ? new DtmModalOpenResult(DtmModalOpenStatus.Opened, new ModalSession(this, menu, owner, sequence, ensureRuntimeThread))
-                : new DtmModalOpenResult(DtmModalOpenStatus.Interrupted, null);
+            var session = new ModalSession(this, menu, owner, sequence, ensureRuntimeThread);
+            TrackEntryRegistration?.Invoke(owner, session.Dispose);
+            return new DtmModalOpenResult(DtmModalOpenStatus.Opened, session);
         }
 
         private bool IsModalSessionOpen(string menu, string owner, long sequence) =>

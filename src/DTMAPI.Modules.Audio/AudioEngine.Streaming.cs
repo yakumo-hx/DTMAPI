@@ -1,3 +1,4 @@
+using DTMAPI.Abstractions.Internal;
 using DTMAPI.AudioContent.Preparation;
 using System;
 using System.IO;
@@ -20,9 +21,34 @@ namespace DTMAPI.Modules.Audio
         }
         private static DTMAPI.Abstractions.Internal.PackageResourceReference Controlled(IAudioSourceReference source) =>
             (source as IAudioStreamingSourceReference)?.StreamingResource ?? throw new InvalidDataException("AudioResourceAuthorityRequired: " + source.Key);
-        private static string PreparedKey(Batch batch, Media media, DTMAPI.Abstractions.Internal.PackageResourceMetadata metadata) =>
-            media.Resource.Kind == AudioResourceKind.Bank ? StreamingCache.BankKey(metadata,
-                media.Resource.Media.Concat(media.Resource.Dependencies).Select(p => Controlled(batch.Files[p]).Inspect()), media.Resource.Sha256) : StreamingCache.Key(metadata, media.Resource.Sha256);
+        private bool TryInspect(Batch batch, Media media, out PackageResourceMetadata metadata, out string key)
+        {
+            string path = media.Resource.Path;
+            try
+            {
+                metadata = Controlled(media.Source).Inspect();
+                if (media.Resource.Kind == AudioResourceKind.Bank)
+                {
+                    var files = new List<PackageResourceMetadata>();
+                    foreach (string file in media.Resource.Media.Concat(media.Resource.Dependencies))
+                    {
+                        path = file;
+                        files.Add(Controlled(batch.Files[file]).Inspect());
+                    }
+                    key = StreamingCache.BankKey(metadata, files, media.Resource.Sha256);
+                }
+                else key = StreamingCache.Key(metadata, media.Resource.Sha256);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                media.StreamState = AudioPreparationState.Failed;
+                ReportFileFailure(batch, path, ex.GetBaseException().Message, ex);
+                metadata = null!;
+                key = "";
+                return false;
+            }
+        }
         private long AvailableMemory(Media current) => Budget - registrations.Sum(b => b.Reserved) -
             registrations.SelectMany(b => b.Media).Distinct().Where(m => m != current).Sum(m => (long)m.Bytes);
         private sealed class SharedPin
@@ -35,15 +61,18 @@ namespace DTMAPI.Modules.Audio
         internal void ConfigureStreaming(string directory)
         {
             if (streamingCache != null) { if (streamingCache.Root != Path.GetFullPath(directory)) throw new InvalidOperationException("AudioCacheRootChanged"); return; }
-            streamingCache = new StreamingCache(directory, log);
+            streamingCache = new StreamingCache(directory, message => warnOnce(message, message));
             streamingCache.DecoderExecutable = decoderExecutable;
         }
         private bool ReadyStreaming(Batch batch, Event evt, out string diagnostic)
         {
             batch.Guard();
-            var source = ((IAudioStreamingSourceReference)batch.Sources[evt.Definition.Resource]).StreamingResource!;
-            var metadata = source.Inspect(); string key = PreparedKey(batch, evt.Media, metadata);
             var media = evt.Media;
+            if (!TryInspect(batch, media, out _, out string key))
+            {
+                diagnostic = "NotReady:Failed:" + batch.Diagnostic;
+                return false;
+            }
             if (media.Metadata != null && media.Digest != key)
             {
                 // Keep the old immutable file/Bank generation until this batch's
@@ -103,27 +132,31 @@ namespace DTMAPI.Modules.Audio
                     catch (Exception ex)
                     {
                         if (!job.Finished)
-                            try { streamingCache!.Finish(job, false); } catch (Exception cleanup) { log("StreamDiscard reason=" + cleanup.GetBaseException().Message); }
+                            try { streamingCache!.Finish(job, false); } catch (Exception cleanup) { reportErrorOnce(batch.Owner, "丢弃流式音频失败：" + media.Resource.Path, cleanup.ToString()); }
                         if (media.Bank == null) job.Pin.Dispose();
                         media.Job = null; media.StreamState = AudioPreparationState.Failed;
-                        batch.Diagnostic = "AudioResource " + media.Resource.Path + ": " + ex.GetBaseException().Message;
-                        log("StreamPrepareFailed owner=" + batch.Owner + "; reason=" + batch.Diagnostic);
+                        ReportFileFailure(batch, media.Resource.Path, ex.GetBaseException().Message, ex);
                     }
                 }
-                if (!batch.Closed && !batch.RetiredMedia.Contains(media) && media.Bank != null && media.StreamState != AudioPreparationState.Ready && media.StreamState != AudioPreparationState.Failed)
+                if (!batch.Closed && !batch.RetiredMedia.Contains(media) && media.Bank != null && media.StreamState != AudioPreparationState.Ready &&
+                    (media.StreamState != AudioPreparationState.Failed || media.DependencyBanks.Any(b => b.Loading)))
                 {
-                    foreach (var dependency in media.DependencyBanks) dependency.Tick(false, preservePause: true);
-                    string dependencyError = media.DependencyBanks.Select(b => b.LoadError).FirstOrDefault(e => e.Length != 0) ?? "";
-                    if (dependencyError.Length != 0)
-                    { media.StreamState = AudioPreparationState.Failed; batch.Diagnostic = dependencyError; continue; }
-                    if (media.DependencyBanks.Any(b => !b.Loaded)) continue;
+                    for (int i = 0; i < media.DependencyBanks.Count; i++)
+                    {
+                        var dependency = media.DependencyBanks[i];
+                        dependency.Tick(false, preservePause: true);
+                        if (dependency.LoadError.Length == 0) continue;
+                        media.StreamState = AudioPreparationState.Failed;
+                        ReportFileFailure(batch, media.Resource.Dependencies[i], dependency.LoadError);
+                    }
+                    if (media.StreamState == AudioPreparationState.Failed || media.DependencyBanks.Any(b => !b.Loaded)) continue;
                     media.Bank.Load();
                     media.Bank.Tick(false, preservePause: true);
                     if (media.Bank.LoadError.Length != 0)
                     {
-                        media.StreamState = AudioPreparationState.Failed; batch.Diagnostic = media.Bank.LoadError;
+                        media.StreamState = AudioPreparationState.Failed;
+                        ReportFileFailure(batch, media.Resource.Path, media.Bank.LoadError);
                         media.Bank.Release(); media.Bank = null;
-                        log("StreamNativeFailed owner=" + batch.Owner + "; reason=" + batch.Diagnostic);
                     }
                     else if (media.Bank.Loaded)
                     {
@@ -131,7 +164,6 @@ namespace DTMAPI.Modules.Audio
                         catch { media.Bank.Release(); media.Bank = null; media.StreamState = AudioPreparationState.Failed; throw; }
                         media.StreamState = AudioPreparationState.Ready;
                         if (!batch.Media.Any(m => m.StreamState == AudioPreparationState.Failed)) batch.Diagnostic = "";
-                        log("StreamReady owner=" + batch.Owner + "; key=" + media.Digest + "; bankBytes=" + media.Bytes + "; request=none");
                     }
                 }
             }
@@ -144,7 +176,7 @@ namespace DTMAPI.Modules.Audio
                 {
                     batch.Guard();
                     var source = ((IAudioStreamingSourceReference)media.Source).StreamingResource!;
-                    var metadata = source.Inspect(); string key = PreparedKey(batch, media, metadata);
+                    if (!TryInspect(batch, media, out var metadata, out string key)) continue;
                     media.Digest = key; media.Metadata = metadata;
                     var shared = Owned(batch.Owner).SelectMany(b => b.Media).Distinct().FirstOrDefault(m =>
                         m != media && m.Streaming && m.Digest == key && m.Compatibility == media.Compatibility && m.Bank != null && !m.Bank.Released);
@@ -180,8 +212,8 @@ namespace DTMAPI.Modules.Audio
                 }
                 catch (Exception ex)
                 {
-                    media.StreamState = AudioPreparationState.Failed; batch.Diagnostic = "AudioResource " + media.Resource.Path + ": " + ex.GetBaseException().Message;
-                    log("StreamPrepareFailed owner=" + batch.Owner + "; reason=" + batch.Diagnostic);
+                    media.StreamState = AudioPreparationState.Failed;
+                    ReportFileFailure(batch, media.Resource.Path, ex.GetBaseException().Message, ex);
                 }
                 break; // One preparation worker for the whole Audio Provider.
             }

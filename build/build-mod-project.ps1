@@ -104,7 +104,7 @@ if($modBuild){
     $modEntry=Join-Path $modBuild $modBuiltEntry
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $modEntryTarget))
     Copy-Item -LiteralPath $modEntry -Destination $modEntryTarget -Force
-    foreach($modDll in @(Get-ChildItem -LiteralPath $modBuild -Filter '*.dll' | Where-Object {$_.FullName -ne $modEntry -and $_.Name -notin @('DTMAPI.Abstractions.dll','DTMAPI.ModConfigMenu.dll','DTMAPI.AudioContent.dll','DTMAPI.AnimalContent.dll','DTMAPI.MonsterContent.dll')})){
+    foreach($modDll in @(Get-ChildItem -LiteralPath $modBuild -Filter '*.dll' | Where-Object {$_.FullName -ne $modEntry -and $_.Name -notin @('DTMAPI.Abstractions.dll','DTMAPI.ModConfigMenu.dll','DTMAPI.AudioContent.dll','DTMAPI.AnimalContent.dll')})){
         $modLibrary=Join-Path $modPackage 'lib/private'
         [void][IO.Directory]::CreateDirectory($modLibrary)
         Copy-Item -LiteralPath $modDll.FullName -Destination $modLibrary -Force

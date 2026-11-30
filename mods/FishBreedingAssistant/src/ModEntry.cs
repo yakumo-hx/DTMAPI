@@ -1,49 +1,30 @@
 using System;
+using DolocTown;
 using global::DTMAPI.Abstractions;
+using HarmonyLib;
 
 namespace Yuuka.DTMAPI.FishBreedingAssistant
 {
-    public sealed class ModEntry : DtmMod, IDisposable
+    public sealed class ModEntry : DtmMod
     {
-        private FishBreedingNativeRuntime? nativeRuntime;
-        private bool disposed;
+        private static IMonitor monitor = null!;
+        private static IItemDisplayNameApi names = null!;
 
         public override void Entry(IDtmHelper helper)
         {
-            if (disposed)
-                throw new ObjectDisposedException(nameof(ModEntry));
-            if (helper == null)
-                throw new ArgumentNullException(nameof(helper));
-            if (nativeRuntime != null)
-                throw new InvalidOperationException("FishBreedingAssistant has already entered.");
-
-            IItemDisplayNameApi names = helper.ModRegistry.GetApi<IItemDisplayNameApi>("DTMAPI.GameBridge.DolocTown")
-                ?? throw new InvalidOperationException("The shared GameBridge item display-name adapter is required.");
-            nativeRuntime = new FishBreedingNativeRuntime(helper.Monitor, names);
-            try
-            {
-                nativeRuntime.InstallHooksAtomically();
-                helper.Monitor.Log("FishBreedingAssistant ProductNative runtime ready owner=" + FishBreedingHookInstaller.HarmonyOwner + " patches=" + nativeRuntime.InstalledPatchCount + ".");
-            }
-            catch (Exception entryFailure)
-            {
-                try { nativeRuntime.DeactivateOwner(); }
-                catch (Exception cleanupFailure)
-                {
-                    throw new AggregateException("FishBreedingAssistant Entry and rollback failed.", entryFailure, cleanupFailure);
-                }
-                nativeRuntime = null;
-                throw;
-            }
+            monitor = helper.Monitor;
+            names = helper.ModRegistry.GetApi<IItemDisplayNameApi>("DTMAPI.GameBridge.DolocTown")
+                ?? throw new InvalidOperationException("Item display names are unavailable.");
+            new Harmony("Yuuka.DTMAPI.FishBreedingAssistant.Native").Patch(
+                AccessTools.PropertyGetter(typeof(Item), nameof(Item.title)),
+                postfix: new HarmonyMethod(typeof(ModEntry), nameof(ShowFishName)));
         }
 
-        public void Dispose()
+        private static void ShowFishName(Item __instance, ref string __result)
         {
-            if (disposed)
-                return;
-            nativeRuntime?.DeactivateOwner();
-            nativeRuntime = null;
-            disposed = true;
+            if (!(__instance is ItemFishRoe roe)) return;
+            try { __result = FishRoeTitle.WithFishName(__result, roe.fishName, names); }
+            catch (Exception ex) { monitor.LogOnce(nameof(ShowFishName), nameof(ShowFishName) + ": " + ex, LogLevel.Error); }
         }
     }
 }

@@ -2,13 +2,11 @@ using System;
 
 namespace DTMAPI.Abstractions
 {
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2", Notes = "Candidate optional platform services; only exact supported contract types resolve. Does not extend IDtmHelper's required members.")]
     public interface IDtmHelperServices
     {
         TService? GetService<TService>() where TService : class;
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public static class DtmHelperServiceExtensions
     {
         public static TService? GetOptionalService<TService>(this IDtmHelper helper) where TService : class

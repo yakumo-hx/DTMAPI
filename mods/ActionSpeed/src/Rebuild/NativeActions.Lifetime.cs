@@ -12,6 +12,7 @@ internal sealed partial class NativeActions
     { get { var owner = installed; return owner != null && owner.state == HookLifetime.Active ? owner : null; } }
     private enum HookLifetime { Created, Active, Stopping, Closed }
     private HookLifetime state;
+    private readonly Action<string, Exception> report;
     private readonly ActionScope scope = new ActionScope();
     private readonly Dictionary<MethodBase, NativeAction> operations = new Dictionary<MethodBase, NativeAction>();
 
@@ -26,9 +27,13 @@ internal sealed partial class NativeActions
     {
         __state = default;
         var self = active;
-        if (self == null || !self.operations.TryGetValue(__originalMethod, out var operation)) return;
-        var kind = self.ClassifyOperation(operation, __instance);
-        if (ReferenceEquals(active, self)) __state = self.scope.Push(kind);
+        try
+        {
+            if (self == null || !self.operations.TryGetValue(__originalMethod, out var operation)) return;
+            var kind = self.ClassifyOperation(operation, __instance);
+            if (ReferenceEquals(active, self)) __state = self.scope.Push(kind);
+        }
+        catch (Exception ex) { self?.report(nameof(BeginOperation), ex); }
     }
 
     private static void EndOperation(ActionScope.Receipt __state) => __state.Restore();

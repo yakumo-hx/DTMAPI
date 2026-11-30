@@ -1,7 +1,7 @@
 {
   "name": "DTMAPI鱼卵信息显示",
   "author": "Yuuka",
-  "version": "1.1.1",
+  "version": "1.1.3",
   "description": "需要 DTMAPI 0.7.5。\n\n在鱼卵的名称后面加上它会孵出哪种鱼，显示成“鱼卵名称（鱼名）”，鱼名跟随游戏语言。\n\n不用设置，启用就生效；停用后恢复原来的名称。",
   "tags": [
     "Mod",

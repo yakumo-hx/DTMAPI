@@ -14,8 +14,6 @@ namespace DTMAPI.AudioContent
         public int RegistrationCount { get; set; }
         public int CleanupPendingCount { get; set; }
         public long ReservedBytes { get; set; }
-        public long CacheBytes { get; set; }
-        public long OwnerCacheBytes { get; set; }
         public int FilePinCount { get; set; }
         public int PreparationWorkerCount { get; set; }
         public string CacheDirectory { get; set; } = "";

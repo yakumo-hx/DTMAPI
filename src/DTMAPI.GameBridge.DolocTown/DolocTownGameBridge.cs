@@ -15,8 +15,6 @@ namespace DTMAPI.GameBridge.DolocTown
 {
     public sealed partial class DolocTownGameBridge
     {
-        private static readonly TimeSpan FeatureStatusPublishHeartbeat = TimeSpan.FromSeconds(10);
-        private static readonly TimeSpan FeatureFailureSummaryInterval = TimeSpan.FromSeconds(30);
         private static readonly string[] UiContextBlockingStateTypeNames =
         {
             "DolocTown.ModUiState, Assembly-CSharp",
@@ -30,8 +28,6 @@ namespace DTMAPI.GameBridge.DolocTown
             "DolocTown.InputNameUiState, Assembly-CSharp",
             "DolocTown.HomePageUiState, Assembly-CSharp"
         };
-        private const int FeatureFailureShortLogLimit = 3;
-        private const int FeatureFailureRecoverySuccessThreshold = 3;
         private readonly DtmApiRuntime runtime;
         private DateTimeOffset initializedAt;
         private HarmonyPatcher? patcher;
@@ -59,38 +55,26 @@ namespace DTMAPI.GameBridge.DolocTown
         private bool workshopModManagerSavePatched;
         private bool workshopModUiCloseTransactionPatched;
         private bool hookResolutionDiagnosticLogged;
-        private bool uiContextDiagnosticLogged;
         private Delegate? saveLoadedUnityEventDelegate;
         private readonly List<IGameBridgeFeature> features = new List<IGameBridgeFeature>();
-        private readonly Dictionary<string, GameBridgeFeatureStatus> featureStatuses = new Dictionary<string, GameBridgeFeatureStatus>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, GameBridgeFeatureFailureState> featureFailures = new Dictionary<string, GameBridgeFeatureFailureState>(StringComparer.OrdinalIgnoreCase);
         private bool experimentalApisRegistered;
         private ItemDisplayNameFeature? itemDisplayNameFeature;
-        private CropHarvestingFeature? cropHarvestingFeature;
 
         public DolocTownGameBridge(DtmApiRuntime runtime)
         {
             this.runtime = runtime;
             this.runtime.ConfigureLanguageProvider(DolocTownLanguageProvider.GetCurrentLanguage);
             RegisterExperimentalApis();
-            runtime.RegisterModOwnerCleanupParticipant(new GameBridgeModOwnerCleanupParticipant(this));
         }
 
-
-
-
-        internal CropHarvestingService? CropHarvestingService => cropHarvestingFeature?.Service;
 
         public void Initialize()
         {
             initializedAt = DateTimeOffset.Now;
             try { audioStartupPolicies = new AudioStartupPolicies(runtime, runtime.AppendBgmGroups); }
-            catch (Exception ex) { runtime.Diagnostics.RecordError("DTMAPI.GameBridge", "Audio startup policy unavailable.", ex.ToString()); }
+            catch (Exception ex) { runtime.Diagnostics.RecordError("DTMAPI.GameBridge", "初始化游戏音频设置失败。", ex.ToString()); }
             DolocTownHookCallbacks.Runtime = runtime;
             DolocTownHookCallbacks.Bridge = this;
-            PublishGameBridgeFeatureHookStatuses();
-            runtime.SetHookStatus("GameLoop.UpdateTicked", "verified", "NormalGameState.OnUpdate / Unity PlayerLoop", "DTMAPI dispatches UpdateTicked once per Unity frame.");
-            runtime.SetHookStatus("GameLoop.OneSecondUpdateTicked", "verified", "DTMAPI.Core.Update", "DTMAPI dispatches the one-second event from the main-thread frame update.");
             hookInstallScheduler.StartRetry();
             hookInstallScheduler.Request();
         }
@@ -134,8 +118,6 @@ namespace DTMAPI.GameBridge.DolocTown
         {
             itemDisplayNameFeature ??= new ItemDisplayNameFeature(runtime);
             if (!features.Contains(itemDisplayNameFeature)) features.Add(itemDisplayNameFeature);
-            cropHarvestingFeature ??= new CropHarvestingFeature(runtime);
-            if (!features.Contains(cropHarvestingFeature)) features.Add(cropHarvestingFeature);
         }
 
         private void RefreshUiContext()
@@ -172,11 +154,7 @@ namespace DTMAPI.GameBridge.DolocTown
             }
             catch (Exception ex)
             {
-                if (!uiContextDiagnosticLogged)
-                {
-                    uiContextDiagnosticLogged = true;
-                    runtime.Diagnostics.RecordError("DTMAPI.GameBridge", "Failed to refresh UI input context.", ex.ToString());
-                }
+                runtime.Diagnostics.RecordErrorOnce("DTMAPI.GameBridge", "刷新界面输入状态失败。", ex.ToString());
                 runtime.UI.SetUiContext("Unknown", canDrawOverlay: true, gameplayHotkeysAllowed: true, reason: "UI context query failed once; see diagnostics.");
             }
         }
@@ -222,27 +200,6 @@ namespace DTMAPI.GameBridge.DolocTown
             return null;
         }
 
-        private static object? GetExistingUiState(Type dolocApi, Type stateType)
-        {
-            PropertyInfo? gameUiStatesProperty = dolocApi.GetProperty("gameUiStates", BindingFlags.Public | BindingFlags.Static);
-            object? gameUiStates = gameUiStatesProperty?.GetValue(null);
-            if (gameUiStates == null)
-                return null;
-
-            MethodInfo? hasState = gameUiStates.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                .FirstOrDefault(m => m.Name == "HasState" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0);
-            if (hasState == null)
-                return null;
-
-            object? result = hasState.MakeGenericMethod(stateType).Invoke(gameUiStates, null);
-            if (!(result is bool active) || !active)
-                return null;
-
-            MethodInfo? getState = gameUiStates.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                .FirstOrDefault(m => m.Name == "GetState" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0);
-            return getState?.MakeGenericMethod(stateType).Invoke(gameUiStates, null);
-        }
-
         private bool TrySubscribeSaveLoadedUnityEvent(HarmonyPatcher patcher)
         {
             try
@@ -262,17 +219,17 @@ namespace DTMAPI.GameBridge.DolocTown
 
                 saveLoadedUnityEventDelegate = Delegate.CreateDelegate(delegateType, callback);
                 addListener.Invoke(unityEvent, new object[] { saveLoadedUnityEventDelegate });
-                runtime.RuntimeMonitor.Log("Subscribed to DolocAPI.OnAfterLoadArchiveData for SaveLoaded evidence.");
+
                 return true;
             }
             catch (Exception ex)
             {
-                runtime.Diagnostics.RecordError("DTMAPI.GameBridge", "Failed to subscribe DolocAPI.OnAfterLoadArchiveData.", ex.ToString());
+                runtime.Diagnostics.RecordErrorOnce("DTMAPI.GameBridge", "订阅 DolocAPI.OnAfterLoadArchiveData 失败。", ex.ToString());
                 return false;
             }
         }
 
-        private void TryUnsubscribeSaveLoadedUnityEvent(string reason)
+        private void UnsubscribeSaveLoadedUnityEvent()
         {
             if (saveLoadedUnityEventDelegate == null || patcher == null)
                 return;
@@ -295,11 +252,11 @@ namespace DTMAPI.GameBridge.DolocTown
                         return parameters.Length == 1 && parameters[0].ParameterType.IsAssignableFrom(listener.GetType());
                     });
                 removeListener?.Invoke(unityEvent, new object[] { listener });
-                runtime.RuntimeMonitor.Log("Unsubscribed DTMAPI SaveLoaded UnityEvent listener reason=" + (reason ?? string.Empty) + ".");
+
             }
             catch (Exception ex)
             {
-                runtime.Diagnostics.RecordWarning("DTMAPI.GameBridge", "Failed to unsubscribe DolocAPI.OnAfterLoadArchiveData.", ex.ToString());
+                runtime.Diagnostics.RecordError("DTMAPI.GameBridge", "无法取消订阅 DolocAPI.OnAfterLoadArchiveData。", ex.ToString());
             }
             finally
             {

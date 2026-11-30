@@ -8,6 +8,7 @@ using DTMAPI.Core.Manifesting;
 using DTMAPI.ModConfigMenu;
 using System.Reflection;
 using System.IO;
+using System.Linq;
 
 namespace DTMAPI.UnitTests
 {
@@ -17,45 +18,41 @@ namespace DTMAPI.UnitTests
         {
             foreach (var viewport in new[] { (640, 480), (1280, 720), (1920, 1080), (2560, 1080), (1080, 1920), (3840, 2160), (1280, 720) })
             {
-                float scale = ReflectedTitleMenuSettingsUi.CalculateViewportScale(viewport.Item1, viewport.Item2);
-                Assert(scale > 0 && ReflectedTitleMenuSettingsUi.PanelDesignWidth * scale <= viewport.Item1 * 0.7501f &&
-                    ReflectedTitleMenuSettingsUi.PanelDesignHeight * scale <= viewport.Item2 * 0.8001f,
-                    "Panel and hit targets fit both viewport axes, including after resolution changes.");
+                float scale = SettingsLayout.CalculateViewportScale(viewport.Item1, viewport.Item2);
+                Assert(scale > 0 && (SettingsLayout.PanelWidth + 80f) * scale <= viewport.Item1 + 0.01f &&
+                    (SettingsLayout.PanelHeight + 120f) * scale <= viewport.Item2 + 0.01f,
+                    "Panel and its tabs fit both viewport axes, including after resolution changes.");
+                if (viewport.Item1 * 9 == viewport.Item2 * 16)
+                    Assert(Math.Abs(scale - viewport.Item2 / 1080f) < 0.001f, "At 16:9 the panel scales like the game's own settings panel.");
             }
             var registry = new ConfigMenuRegistry();
             var runtime = new DtmApiRuntime(new FakeHost(NewTempGameDir()), registry);
             runtime.Paths.Ensure();
-            var ui = new ReflectedTitleMenuSettingsUi(runtime, registry);
-            MethodInfo initialize = typeof(ReflectedTitleMenuSettingsUi).GetMethod("InitializeInputSettings", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            FieldInfo active = typeof(ReflectedTitleMenuSettingsUi).GetField("nativeTitleEntryEnabledAtStartup", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            initialize.Invoke(ui, null);
-            Assert(!(bool)active.GetValue(ui)!, "Fresh settings without an installer default leave the native title entry off.");
+            var ui = new TitleSettingsController(runtime, registry);
+            ui.InitializeInputSettings();
+            Assert(ui.NativeTitleEntryEnabledAtStartup, "Fresh settings enable the native title entry.");
             ((IConfigMenuRuntime)registry).BeginEditing("DTMAPI.TitleSettings");
-            Assert(((IConfigMenuRuntime)registry).GetPage("DTMAPI.TitleSettings")!.Items[1].TrySetPendingValue("true", out _), "Enable the option through the same draft transaction as the UI.");
+            Assert(((IConfigMenuRuntime)registry).GetPage("DTMAPI.TitleSettings")!.Items[1].TrySetPendingValue("false", out _), "Disable the option through the same draft transaction as the UI.");
             ((IConfigMenuRuntime)registry).Save("DTMAPI.TitleSettings");
-            initialize.Invoke(ui, null);
-            Assert(!(bool)active.GetValue(ui)!, "Saving does not mutate the live native action list.");
-            ui.Shutdown("restart fixture");
-            ui = new ReflectedTitleMenuSettingsUi(runtime, registry);
-            initialize.Invoke(ui, null);
-            Assert((bool)active.GetValue(ui)!, "Restart applies a saved enabled entry.");
+            ui.InitializeInputSettings();
+            Assert(ui.NativeTitleEntryEnabledAtStartup, "Saving does not mutate the live native action list.");
+            ui.Shutdown();
+            ui = new TitleSettingsController(runtime, registry);
+            ui.InitializeInputSettings();
+            Assert(!ui.NativeTitleEntryEnabledAtStartup, "Restart applies a saved disabled entry.");
             ((IConfigMenuRuntime)registry).BeginEditing("DTMAPI.TitleSettings");
-            Assert(((IConfigMenuRuntime)registry).GetPage("DTMAPI.TitleSettings")!.Items[1].TrySetPendingValue("false", out _), "Disable through the UI draft transaction.");
+            Assert(((IConfigMenuRuntime)registry).GetPage("DTMAPI.TitleSettings")!.Items[1].TrySetPendingValue("true", out _), "Enable through the UI draft transaction.");
             ((IConfigMenuRuntime)registry).Save("DTMAPI.TitleSettings");
-            Assert((bool)active.GetValue(ui)!, "Disabling also waits for restart.");
-            ui.Shutdown("restart fixture");
-            ui = new ReflectedTitleMenuSettingsUi(runtime, registry);
-            initialize.Invoke(ui, null);
-            Assert(!(bool)active.GetValue(ui)!, "Restart reads the saved disabled entry.");
-            ui.Shutdown("test complete");
+            Assert(!ui.NativeTitleEntryEnabledAtStartup, "Enabling also waits for restart.");
+            ui.Shutdown();
+            ui = new TitleSettingsController(runtime, registry);
+            ui.InitializeInputSettings();
+            Assert(ui.NativeTitleEntryEnabledAtStartup, "Restart reads the saved enabled entry.");
+            ui.Shutdown();
         }
 
         private static void NativeTitleEntryPreservesOtherActionsAndExit()
         {
-            foreach (string language in new[] { "zh-CN", "zh-TW", "ja", "ko", "pt-BR", "fr", "de", "ru" })
-                Assert(NativeTitleConfigEntry.GetLabel(language) != NativeTitleConfigEntry.GetLabel("en"), "The native language has its own title entry: " + language);
-            Assert(NativeTitleConfigEntry.GetLabel("unknown") == NativeTitleConfigEntry.GetLabel("en") &&
-                NativeTitleConfigEntry.GetLabel(null) == NativeTitleConfigEntry.GetLabel("en"), "Missing translations use English.");
             var first = new object(); var otherMod = new object(); var exit = new object(); var owned = new object();
             var actions = new System.Collections.ArrayList { first, otherMod, exit };
             bool IsExit(object item) => ReferenceEquals(item, exit);
@@ -79,12 +76,11 @@ namespace DTMAPI.UnitTests
         private static void RuntimeInputConfigSerializesAndOwnsOnlyItsPage()
         {
             var owner = new ManifestModel { UniqueID = "DTMAPI.TitleSettings", Version = "0.7.5" };
-            var initialize = typeof(ReflectedTitleMenuSettingsUi).GetMethod("InitializeInputSettings", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            var active = typeof(ReflectedTitleMenuSettingsUi).GetField("nativeTitleEntryEnabledAtStartup", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            foreach (bool packageDefault in new[] { false, true })
+            foreach (bool oldInstallerDefault in new[] { false, true })
             foreach (var fixture in new[] {
-                (Json: "{}", Enabled: packageDefault, Binding: "F8"),
-                (Json: "{\"OpenConfig\":\"Control+H\"}", Enabled: packageDefault, Binding: "Control+H"),
+                (Json: "{}", Enabled: true, Binding: "F8"),
+                (Json: "{\"ShowNativeTitleEntry\":null,\"OpenConfig\":\"Control+H\"}", Enabled: true, Binding: "Control+H"),
+                (Json: "{\"OpenConfig\":\"Control+H\"}", Enabled: true, Binding: "Control+H"),
                 (Json: "{\"ShowNativeTitleEntry\":true}", Enabled: true, Binding: "F8"),
                 (Json: "{\"OpenConfig\":\"Control+H\",\"ShowNativeTitleEntry\":false}", Enabled: false, Binding: "Control+H") })
             {
@@ -93,48 +89,53 @@ namespace DTMAPI.UnitTests
                 var fixtureRuntime = new DtmApiRuntime(new FakeHost(gameDir), fixtureRegistry);
                 fixtureRuntime.Paths.Ensure();
                 File.WriteAllText(Path.Combine(fixtureRuntime.Paths.DtmApiPath, "install-state.json"),
-                    "{\"ShowNativeTitleEntry\":" + packageDefault.ToString().ToLowerInvariant() + "}");
+                    "{\"ShowNativeTitleEntry\":" + oldInstallerDefault.ToString().ToLowerInvariant() + "}");
                 string path = Path.Combine(fixtureRuntime.Paths.ConfigPath, owner.UniqueID + ".json");
                 File.WriteAllText(path, fixture.Json);
-                var fixtureUi = new ReflectedTitleMenuSettingsUi(fixtureRuntime, fixtureRegistry);
-                initialize.Invoke(fixtureUi, null);
-                var read = fixtureRuntime.Config.ReadConfig<ReflectedTitleMenuSettingsUi.InputSettings>(owner);
-                Assert(read.ShowNativeTitleEntry.GetValueOrDefault(packageDefault) == fixture.Enabled && read.OpenConfig == fixture.Binding && (bool)active.GetValue(fixtureUi)! == fixture.Enabled,
+                var fixtureUi = new TitleSettingsController(fixtureRuntime, fixtureRegistry);
+                fixtureUi.InitializeInputSettings();
+                var read = fixtureRuntime.Config.ReadConfig<TitleSettingsController.InputSettings>(owner);
+                Assert(read.ShowNativeTitleEntry.GetValueOrDefault(true) == fixture.Enabled && read.OpenConfig == fixture.Binding && fixtureUi.NativeTitleEntryEnabledAtStartup == fixture.Enabled,
                     "Actual JSON read defaults missing fields while preserving explicit choices and bindings: " + fixture.Json);
                 Assert(File.ReadAllText(path) == fixture.Json, "Reading an existing choice must not rewrite its config.");
                 fixtureRuntime.Config.WriteConfig(owner, read);
-                fixtureUi.Shutdown("cold config read");
+                fixtureUi.Shutdown();
                 fixtureRegistry = new ConfigMenuRegistry();
                 fixtureRuntime = new DtmApiRuntime(new FakeHost(gameDir), fixtureRegistry);
-                fixtureUi = new ReflectedTitleMenuSettingsUi(fixtureRuntime, fixtureRegistry);
-                initialize.Invoke(fixtureUi, null);
-                Assert((bool)active.GetValue(fixtureUi)! == fixture.Enabled && fixtureRuntime.Config.ReadConfig<ReflectedTitleMenuSettingsUi.InputSettings>(owner).OpenConfig == fixture.Binding,
+                fixtureUi = new TitleSettingsController(fixtureRuntime, fixtureRegistry);
+                fixtureUi.InitializeInputSettings();
+                Assert(fixtureUi.NativeTitleEntryEnabledAtStartup == fixture.Enabled && fixtureRuntime.Config.ReadConfig<TitleSettingsController.InputSettings>(owner).OpenConfig == fixture.Binding,
                     "A new Runtime reads the saved choice and binding.");
+                fixtureRuntime.UI.SetUiContext("Gameplay", true, true, "free movement");
+                Assert(fixtureRuntime.GetInputButtonsToSample().Contains(fixture.Binding == "F8" ? "F8" : "H"),
+                    "The saved settings shortcut must also be sampled during gameplay.");
                 var fixturePages = (IConfigMenuRuntime)fixtureRegistry;
                 fixturePages.BeginEditing(owner.UniqueID);
                 fixturePages.Reset(owner.UniqueID);
-                Assert((bool)active.GetValue(fixtureUi)! == fixture.Enabled, "Restoring defaults does not mutate the startup choice.");
+                Assert(fixtureUi.NativeTitleEntryEnabledAtStartup == fixture.Enabled, "Restoring defaults does not mutate the startup choice.");
                 fixturePages.Save(owner.UniqueID);
-                read = fixtureRuntime.Config.ReadConfig<ReflectedTitleMenuSettingsUi.InputSettings>(owner);
-                Assert(read.ShowNativeTitleEntry == packageDefault && read.OpenConfig == "F8", "Reset/Save persists this package's default and F8.");
-                fixtureUi.Shutdown("reset saved");
+                read = fixtureRuntime.Config.ReadConfig<TitleSettingsController.InputSettings>(owner);
+                Assert(read.ShowNativeTitleEntry == true && read.OpenConfig == "F8", "Reset/Save enables the native title entry and restores F8.");
+                Assert(fixtureRuntime.GetInputButtonsToSample().Contains("F8"),
+                    "Saving the restored shortcut must update gameplay input immediately.");
+                fixtureUi.Shutdown();
                 fixtureRegistry = new ConfigMenuRegistry();
                 fixtureRuntime = new DtmApiRuntime(new FakeHost(gameDir), fixtureRegistry);
-                fixtureUi = new ReflectedTitleMenuSettingsUi(fixtureRuntime, fixtureRegistry);
-                initialize.Invoke(fixtureUi, null);
-                Assert((bool)active.GetValue(fixtureUi)! == packageDefault, "A new Runtime applies the saved restored default.");
-                fixtureUi.Shutdown("fixture complete");
+                fixtureUi = new TitleSettingsController(fixtureRuntime, fixtureRegistry);
+                fixtureUi.InitializeInputSettings();
+                Assert(fixtureUi.NativeTitleEntryEnabledAtStartup, "A new Runtime applies the saved restored default.");
+                fixtureUi.Shutdown();
             }
             var registry = new ConfigMenuRegistry();
             var runtime = new DtmApiRuntime(new FakeHost(NewTempGameDir()), registry);
             runtime.Paths.Ensure();
-            var ui = new ReflectedTitleMenuSettingsUi(runtime, registry);
-            typeof(ReflectedTitleMenuSettingsUi).GetMethod("InitializeInputSettings", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(ui, null);
-            var settings = runtime.Config.ReadConfig<ReflectedTitleMenuSettingsUi.InputSettings>(owner);
-            Assert(settings.OpenConfig == "F8" && settings.ShowNativeTitleEntry != true && !(bool)active.GetValue(ui)!, "No-config defaults keep the keyboard shortcut and leave the native entry off.");
+            var ui = new TitleSettingsController(runtime, registry);
+            ui.InitializeInputSettings();
+            var settings = runtime.Config.ReadConfig<TitleSettingsController.InputSettings>(owner);
+            Assert(settings.OpenConfig == "F8" && settings.ShowNativeTitleEntry == true && ui.NativeTitleEntryEnabledAtStartup, "No-config defaults keep the keyboard shortcut and enable the native entry.");
             settings.OpenConfig = "Control+H, GamepadStart";
             runtime.Config.WriteConfig(owner, settings);
-            Assert(runtime.Config.ReadConfig<ReflectedTitleMenuSettingsUi.InputSettings>(owner).OpenConfig == settings.OpenConfig, "Keyboard/controller alternatives survive a cold config read.");
+            Assert(runtime.Config.ReadConfig<TitleSettingsController.InputSettings>(owner).OpenConfig == settings.OpenConfig, "Keyboard/controller alternatives survive a cold config read.");
             var missing = new ManifestModel { UniqueID = "Missing.Mod", Version = "1.0.0" };
             registry.Register(missing, () => { }, () => { });
             typeof(DtmApiRuntime).GetMethod("RefreshConfigPageLocks", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(runtime, null);
@@ -157,11 +158,11 @@ namespace DTMAPI.UnitTests
             runtime.Update();
             Sample(true);
             ui.ProcessEntryAction();
-            Assert(runtime.UI.IsOpen, "Saving the entry binding must retain its Title scope and allow reopening without restart.");
+            Assert(runtime.UI.IsOpen, "Saving the entry binding must allow reopening at the title without restart.");
             runtime.Update();
             runtime.UI.Close();
-            ui.Shutdown("test");
-            Assert(pages.GetPage(owner.UniqueID) == null && runtime.Input.GetRegisteredButtons().Count == 0, "Input page and action roots close with their owner.");
+            ui.Shutdown();
+            Assert(pages.GetPage(owner.UniqueID) == null && runtime.Input.CountOwnerResources(owner.UniqueID) == 0, "Input page and action roots close with their owner.");
         }
 
         private static void MenuNavigationWaitsForNeutralAndRepeatsWithoutCatchingUp()
@@ -196,15 +197,24 @@ namespace DTMAPI.UnitTests
             Assert(!barrier.Advance(false), "Keyboard end-edit also yields one update to pending UI events.");
             barrier.Reset();
             Assert(barrier.Advance(true), "Leaving the title clears an abandoned click barrier.");
-            object value = new object();
-            ReflectedTitleMenuSettingsUi.NavigationTarget Target(string name, float x, float y) => new ReflectedTitleMenuSettingsUi.NavigationTarget(name, value, value, value, value, x, y, false, null);
+            FocusPoint Target(string name, float x, float y) => new FocusPoint(name, x, y);
             var targets = new[] { Target("mod", 0, 0), Target("minus", 200, 0), Target("edit", 240, 0), Target("plus", 300, 0), Target("next row", 200, -32), Target("save", 200, 60) };
-            Assert(ReflectedTitleMenuSettingsUi.FindDirectionalTarget(targets, 0, 2) == 1, "Right crosses from list into the nearest control.");
-            Assert(ReflectedTitleMenuSettingsUi.FindDirectionalTarget(targets, 1, 2) == 2, "Adjacent numeric editor is reachable.");
-            Assert(ReflectedTitleMenuSettingsUi.FindDirectionalTarget(targets, 2, 2) == 3, "Increment button is reachable without mouse.");
-            Assert(ReflectedTitleMenuSettingsUi.FindDirectionalTarget(targets, 1, 4) == 4, "Down follows the control column.");
-            Assert(ReflectedTitleMenuSettingsUi.FindDirectionalTarget(targets, 1, 3) == 5, "Save/Cancel toolbar remains reachable.");
-            Assert(ReflectedTitleMenuSettingsUi.FindDirectionalTarget(targets, 0, 1) == -1, "Outer edge keeps focus instead of selecting hidden native UI.");
+            Assert(MenuFocus.FindDirectionalTarget(targets, 0, 2) == 1, "Right crosses from list into the nearest control.");
+            Assert(MenuFocus.FindDirectionalTarget(targets, 1, 2) == 2, "Adjacent numeric editor is reachable.");
+            Assert(MenuFocus.FindDirectionalTarget(targets, 2, 2) == 3, "Increment button is reachable without mouse.");
+            Assert(MenuFocus.FindDirectionalTarget(targets, 1, 4) == 4, "Down follows the control column.");
+            Assert(MenuFocus.FindDirectionalTarget(targets, 1, 3) == 5, "Save/Cancel toolbar remains reachable.");
+            Assert(MenuFocus.FindDirectionalTarget(targets, 0, 1) == -1, "Outer edge keeps focus instead of selecting hidden native UI.");
+            // 设置行的控件靠右、宽窄不同：上下移动先到相邻的一行，不因为下一行的控件不在正下方就跳过它。
+            // 左边 Mod 列的卡片和右边的设置行横向不重叠，上下移动各走各的。
+            var rows = new[]
+            {
+                new FocusPoint("option arrow", 1062, -400, 28, 456, 1376), new FocusPoint("color swatch", 1156, -472, 28, 456, 1376),
+                new FocusPoint("key box", 1054, -616, 36, 456, 1376), new FocusPoint("card", 234, -460, 64, 40, 428),
+                new FocusPoint("card below", 234, -532, 64, 40, 428)
+            };
+            Assert(MenuFocus.FindDirectionalTarget(rows, 0, 4) == 1, "Down reaches the next settings row even when its control is not right below.");
+            Assert(MenuFocus.FindDirectionalTarget(rows, 3, 4) == 4, "Down in the list column stays in the list even when a settings row sits closer below.");
         }
 
         private static void ControllerReconnectRequiresNeutralAndClosesHeldCycles()

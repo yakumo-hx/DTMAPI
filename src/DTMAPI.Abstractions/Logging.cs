@@ -12,7 +12,6 @@ namespace DTMAPI.Abstractions
         Alert
     }
 
-    [DtmApiStatus(DtmApiStatus.Stable, Since = "0.1.0")]
     public interface IMonitor
     {
         void Log(string message, LogLevel level = LogLevel.Info);

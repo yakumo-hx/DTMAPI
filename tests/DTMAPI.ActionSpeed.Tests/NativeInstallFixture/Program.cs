@@ -19,7 +19,7 @@ internal static class Program
             var otherTarget = typeof(SimpleWell).GetMethod("OnInteract")!;
             other.Patch(otherTarget, prefix: new HarmonyMethod(typeof(Program), nameof(Unrelated)));
             var config = new ActionConfig();
-            native = new NativeActions(() => config);
+            native = new NativeActions(() => config, (_, ex) => throw ex);
             native.Install();
             ToolAnimationsStayTogether(config);
 

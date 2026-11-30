@@ -19,7 +19,7 @@ internal static class GenericSfxChecks
         byte[] media = File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(pack)!, manbo.Path));
         string json = "{\"resources\":[{\"key\":\"manbo\",\"path\":\"assets/manbo.wav\"}],\"events\":[{\"key\":\"jump\",\"resource\":\"manbo\",\"use\":\"effect\",\"replaceNativeEvent\":\"play_character_jump\"}]}";
         var input = AudioContentReader.Parse(json);
-        var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), _ => { });
+        var driver = new Fake(); using var engine = AudioTestEngine.Create(driver);
         using var lease = engine.Register("Json.Jump", 4, input, _ => new Source(media), () => { });
         engine.Tick(true);
         check(engine.TryReplace("PLAY_CHARACTER_JUMP", 0, out _) && !engine.TryReplace("PLAY_CHARACTER_JUMP_OTHER", 0, out _), "Manbo maps to an additional complete event name through JSON alone.");
@@ -58,7 +58,7 @@ internal static class GenericSfxChecks
         var parsed = AudioContentReader.Parse(json);
         check(accepted.Resources.Length == 33 && accepted.Events.Length == 65 && parsed.Resources.Length == 33 && parsed.Events.Length == 65,
             "JSON and direct registration accept content beyond the former declaration counts.");
-        var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), _ => { });
+        var driver = new Fake(); using var engine = AudioTestEngine.Create(driver);
         using (var declaration = engine.Register("Large.Declaration", 1, parsed, _ => new Source(wav()), () => { }))
         {
             engine.Tick(true);

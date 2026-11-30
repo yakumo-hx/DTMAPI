@@ -23,10 +23,6 @@ namespace DTMAPI.GameBridge.DolocTown
             workshopModUiCloseRequested = false;
             workshopModUiSaveObserved = false;
             workshopModUiSaveSucceeded = false;
-
-            runtime.RuntimeMonitor.Log(
-                "Official Mod UI source transaction opened; native ReloadMods is preview-only until a successful close save.",
-                LogLevel.Debug);
         }
 
         internal void BeginOfficialModUiClose(object uiInstance)
@@ -55,15 +51,11 @@ namespace DTMAPI.GameBridge.DolocTown
 
             if (!transactionOwned)
             {
-                CaptureNativeWorkshopSubscriptions("ModManager.ReloadMods.Postfix.External",
-                    modManager, requireSteamInitialized);
+                CaptureNativeWorkshopSubscriptions(modManager, requireSteamInitialized);
                 return;
             }
 
             if (!TryCaptureNativeWorkshopSubscriptionSnapshot(
-                    closing
-                        ? "ModUiState.Hide.ReloadMods.CloseCandidate"
-                        : "ModUiState.Register.ReloadMods.Preview",
                     modManager,
                     requireSteamInitialized,
                     publishUnavailableOnFailure: false,
@@ -80,12 +72,6 @@ namespace DTMAPI.GameBridge.DolocTown
 
             if (closing)
                 workshopModUiCloseCandidate = snapshot;
-
-            runtime.RuntimeMonitor.Log(
-                closing
-                    ? "Official Mod UI close candidate staged; waiting for native SaveModManager and close completion."
-                    : "Official Mod UI opening reload observed as preview; committed DTMAPI source authority retained.",
-                LogLevel.Debug);
         }
 
         internal void ObserveOfficialModManagerSave(object modManager, bool succeeded)
@@ -121,13 +107,8 @@ namespace DTMAPI.GameBridge.DolocTown
             workshopModUiSaveObserved = false;
             workshopModUiSaveSucceeded = false;
 
-            runtime.RuntimeMonitor.Log(
-                committed
-                    ? "Official Mod UI close transaction committed; one DTMAPI source refresh is deferred to the next Runtime frame."
-                    : "Official Mod UI close transaction discarded; committed source authority retained saveObserved=" +
-                      (saveObserved ? "true" : "false") + "; saveSucceeded=" +
-                      (saveSucceeded ? "true" : "false") + ".",
-                committed || !saveObserved ? LogLevel.Debug : LogLevel.Warn);
+            if (!committed && saveObserved)
+                runtime.RuntimeMonitor.Log("游戏未保存 Mod 启用列表，保留上次设置。", LogLevel.Warn);
         }
 
         private void ProcessPendingOfficialModUiCommit()
@@ -140,16 +121,14 @@ namespace DTMAPI.GameBridge.DolocTown
 
             try
             {
-                PublishNativeWorkshopSubscriptionSnapshot(
-                    snapshot,
-                    "ModUiState.Hide.SuccessfulSave.DeferredCommit");
+                PublishNativeWorkshopSubscriptionSnapshot(snapshot);
                 runtime.NotifyWorkshopModListChanged();
             }
             catch (Exception ex)
             {
                 runtime.Diagnostics.RecordError(
                     "DTMAPI.GameBridge",
-                    "Official Mod UI committed source refresh failed.",
+                    "刷新已启用的 Mod 失败。",
                     ex.ToString());
             }
         }

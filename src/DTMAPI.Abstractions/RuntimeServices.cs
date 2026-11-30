@@ -5,13 +5,10 @@ using System.Threading.Tasks;
 
 namespace DTMAPI.Abstractions
 {
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public enum DtmRuntimePhase { Starting, Title, LoadingSave, LoadingWorld, WorldReady, ReturningToTitle, ShuttingDown }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public enum DtmWorkScope { ModOwner, CurrentSaveSession, CurrentWorld }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public sealed class DtmRuntimeContextSnapshot
     {
         public DtmRuntimeContextSnapshot(Guid runtimeInstanceId, long revision, DtmRuntimePhase phase,
@@ -30,7 +27,6 @@ namespace DTMAPI.Abstractions
         public bool IsWorldReady => Phase == DtmRuntimePhase.WorldReady;
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2", Notes = "Acquire on the Runtime thread. Snapshot reads and IsMainThread are safe on any thread. Change callbacks run on the Runtime thread after publication; Dispose only unsubscribes.")]
     public interface IDtmRuntimeContext
     {
         DtmRuntimeContextSnapshot Snapshot { get; }
@@ -38,10 +34,8 @@ namespace DTMAPI.Abstractions
         IDisposable Subscribe(Action<DtmRuntimeContextSnapshot> changed);
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public enum DtmWorkStatus { Queued, Running, Succeeded, Failed, Cancelled, Rejected, Expired }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public sealed class DtmWorkResult
     {
         public DtmWorkResult(DtmWorkStatus status, string errorCode = "", string message = "")
@@ -51,16 +45,14 @@ namespace DTMAPI.Abstractions
         public string Message { get; }
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
-    public interface IDtmScheduledWork
+    internal interface IDtmScheduledWork
     {
         DtmWorkStatus Status { get; }
         bool TryCancel();
         Task<DtmWorkResult> Completion { get; }
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2", Notes = "Acquire on the Runtime thread, then submit from any thread. Synchronous Action only; callbacks are never inline. Completion continuations are asynchronous and not guaranteed on the Runtime thread. Never block that thread on Completion. Cancellation/queueTimeout affect unstarted work only.")]
-    public interface IDtmScheduler
+    internal interface IDtmScheduler
     {
         IDtmScheduledWork Post(Action action, DtmWorkScope scope = DtmWorkScope.ModOwner,
             CancellationToken cancellationToken = default, TimeSpan? queueTimeout = null);
@@ -70,23 +62,19 @@ namespace DTMAPI.Abstractions
             CancellationToken cancellationToken = default, TimeSpan? queueTimeout = null);
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public enum DtmResourceStatus { Registered, DisposeQueued, Disposing, Disposed, Unregistered, Failed }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2", Notes = "Unregister releases platform ownership without disposing. Dispose requests Runtime-thread disposal; failed disposal may be retried. Neither operation reactivates a closed registration.")]
     public interface IDtmOwnedResource : IDisposable
     {
         DtmResourceStatus Status { get; }
         bool Unregister();
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public interface IDtmOwnedResources
     {
         IDtmOwnedResource Register(IDisposable resource, DtmWorkScope scope = DtmWorkScope.ModOwner);
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public sealed class DtmCommandInfo
     {
         public DtmCommandInfo(string name, string ownerId, string description, string parameters, DtmWorkScope scope)
@@ -98,7 +86,6 @@ namespace DTMAPI.Abstractions
         public DtmWorkScope Scope { get; }
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public interface IDtmCommandContext
     {
         string RequestId { get; }
@@ -107,7 +94,6 @@ namespace DTMAPI.Abstractions
         bool WriteLine(string text);
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public sealed class DtmCommandResult
     {
         public DtmCommandResult(string requestId, string ownerId, DtmWorkResult work, IEnumerable<string> output)
@@ -118,7 +104,6 @@ namespace DTMAPI.Abstractions
         public IReadOnlyList<string> Output { get; }
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2", Notes = "Registration is Runtime-thread only. All frontends execute through the shared scheduler. Canonical names are UniqueID/name; alias conflicts reject the entire registration. Input is data, never shell code.")]
     public interface IDtmCommands
     {
         IDisposable Register(string name, Action<IDtmCommandContext> handler, DtmWorkScope scope = DtmWorkScope.ModOwner,

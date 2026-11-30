@@ -13,11 +13,11 @@ internal static class MusicChecks
         parsed.Events[0].Loop = true; throws(() => AudioValidation.CopyAndValidate(parsed), "Music must terminate through its real primitive End."); parsed.Events[0].Loop = false;
         parsed.Events[0].ReplaceNativeEvent = "STOP_BGM_IMMEDIATE"; throws(() => AudioValidation.CopyAndValidate(parsed), "A music definition cannot replace native Stop intent."); parsed.Events[0].ReplaceNativeEvent = "PLAY_BGM_23";
 
-        var log = new List<string>(); var requests = new MusicRequests(log.Add); var manager = new object(); int completed = 0;
+        var requests = new MusicRequests(); var manager = new object(); int completed = 0;
         var original = requests.Begin(manager, "PLAY_BGM_23", _ => completed++);
         requests.Commit(original, 700);
         requests.Stop(manager, true);
-        var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), log.Add);
+        var driver = new Fake(); using var engine = AudioTestEngine.Create(driver);
         using var lease = engine.Register("Music.Owner", 1, parsed, _ => new Source(wav()), () => { }); engine.Tick(true);
         MusicRequests.Request Start()
         {
@@ -57,8 +57,8 @@ internal static class MusicChecks
         var fallback = requests.Begin(manager, "A", _ => completed++);
         using var second = engine.Register("Music.Owner", 1, parsed, _ => new Source(wav()), () => { }); engine.Tick(true);
         driver.ZeroPlay = true;
-        var failed = engine.TryPlayMusic("PLAY_BGM_23", r => requests.Observe(fallback, r), () => { if (fallback.Voice != null) requests.Cancel(fallback); }, out var detail);
-        check(failed == null && detail.StartsWith("PostFailed:") && driver.Emitters.Count == 0 && driver.Callbacks.Count == 0, "Failed owned Post clears its callback/emitter and keeps fallback eligible.");
+        var failed = engine.TryPlayMusic("PLAY_BGM_23", r => requests.Observe(fallback, r), () => { if (fallback.Voice != null) requests.Cancel(fallback); }, out _);
+        check(failed == null && driver.Emitters.Count == 0 && driver.Callbacks.Count == 0, "Failed owned Post clears its callback/emitter and keeps fallback eligible.");
         check(requests.Commit(fallback, 900), "A failed replacement can accept the original voice under the same request.");
         requests.Observe(fallback, new SoundEndReceipt(900, 1)); requests.Pump(); check(completed == 4, "Original fallback delivers its actual End once.");
         driver.ZeroPlay = false; driver.EarlyEnd = true;

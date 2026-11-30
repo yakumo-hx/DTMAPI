@@ -1,6 +1,6 @@
 # DTMAPI动作加速
 
-`Yuuka.DTMAPI.ActionSpeed` 2.0.0，面向 DTMAPI Runtime 0.7.0。通过官方 Mod 列表启用或停用；通过 DTMAPI 本体的模组配置入口打开“DTMAPI动作加速”。
+需要 DTMAPI 0.7.5 或更高版本。在官方 Mod 列表启用或停用；在 Mod 配置里打开“DTMAPI动作加速”调整。
 
 | 配置 | 动作 |
 | --- | --- |
@@ -23,12 +23,12 @@
 
 产品源码仅为 `src/Rebuild/`。通过仓库 Author SDK 构建，游戏加载程序集保持 `netstandard2.0`；Native V2 与 Dependency V1 证明由 SDK 生成。只打包产品程序集及产品元数据，原生引用不进入包。
 
-聚焦行为测试：`build/test-unit.ps1 -Focus actionspeed`。独立原生短测探针**不属于发布包**；它使用指定槽位和临时设备，要求 Runtime lock、NoNativeSave 与清理预检。此类探针结果与普通离线单元测试分开，直接调用结果不代表实体持续右键输入已经验证。
+聚焦行为测试：`build/test-unit.ps1 -Focus actionspeed`。独立原生短测探针**不属于发布包**；它使用指定槽位和临时设备，按不存档方式运行并检查清理结果。此类探针结果与普通离线单元测试分开，直接调用结果不代表实体持续右键输入已经验证。
 
 ## 旧配置升级
 
 首次读取无版本号配置时，保留六类禁用项和倍率，迁移 `ToolSpeedEnabled`、`BottleFillSpeedEnabled`、`EatDrinkSpeedEnabled`、`MachineAddSpeedEnabled`、`HarvestSpeedEnabled`、`PlantSpeedEnabled` 及对应改名倍率。`AutoFillBottle`、`AutoFillStrong`、`ContinuousDrinkWithRightClick` 分别映射到当前同义选项。新旧字段同时出现时以新字段为准。各功能只按各自小项开关执行；整个 Mod 的启用和停用走官方 Mod 路径。
 
-旧 `Profile` 转为实际自动装水间隔：Safe 保留自定义间隔（缺省 0.25 秒），Fast 为 0.18 秒，Debug 为 0.10 秒；强力间隔分别上限为 0.12／0.08／0.08 秒。旧总开关 `Enabled` 和独立快捷键 `MenuKey` 已停用，统一使用 DTMAPI 的模组配置入口。带这两个字段的旧版或 schema 1 配置仍可读取，小项选择保留；旧 `Enabled=false` 不再压住已开启的小项。schema 1 不因废弃字段而在启动时强制改写，下次正常保存时不再输出这两个字段。旧调试标签、详细日志和自定义持续饮水键不再驱动执行；持续饮水跟随原生右键使用输入。新安装仍使用上文默认值。
+旧 `Profile` 转为实际自动装水间隔：Safe 保留自定义间隔（缺省 0.25 秒），Fast 为 0.18 秒，Debug 为 0.10 秒；强力间隔分别上限为 0.12／0.08／0.08 秒。旧总开关 `Enabled` 和独立快捷键 `MenuKey` 已停用，统一使用 DTMAPI 的模组配置入口。带这两个字段的旧版或 schema 1 配置仍可读取，小项选择保留；旧 `Enabled=false` 不再压住已开启的小项。schema 1 不因废弃字段而在启动时强制改写，下次正常保存时不再输出这两个字段。旧调试标签和自定义持续饮水键不再驱动执行；持续饮水跟随原生右键使用输入。新安装仍使用上文默认值。
 
 成功迁移才通过平台原子配置写入器保存；当前格式重开不重复改写。动画恢复逐个处理角色、工具与帽子时钟；setter 失败保留责任，下一次恢复后才应用新倍率，外部后写值保留。

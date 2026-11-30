@@ -23,17 +23,22 @@ namespace DTMAPI.Modules.Audio
             {
                 try
                 {
-                    if (batch.Closed || retiringWorld) return new MusicStart(null, true, "AudioEventWithdrawn");
+                    if (batch.Closed || retiringWorld) return new MusicStart(null, true);
                     batch.Guard();
                     if (batch.State == AudioPreparationState.Failed || batch.State == AudioPreparationState.CleanupPending)
-                        return new MusicStart(null, true, batch.Diagnostic);
-                    if (batch.State != AudioPreparationState.Ready) return new MusicStart(null, false, "Preparing:" + batch.State);
+                        return new MusicStart(null, true);
+                    if (batch.State != AudioPreparationState.Ready) return new MusicStart(null, false);
                     var evt = batch.Events[eventKey];
-                    if (evt.Media.Streaming && !ReadyStreaming(batch, evt, out string detail))
-                        return new MusicStart(null, evt.Media.StreamState == AudioPreparationState.Failed, detail);
-                    return new MusicStart(StartVoice(batch, batch.Events[eventKey], 0, null, ended, invalidate), false, "Ready");
+                    if (evt.Media.Streaming && !ReadyStreaming(batch, evt, out _))
+                        return new MusicStart(null, evt.Media.StreamState == AudioPreparationState.Failed);
+                    var voice = TryStartVoice(batch, batch.Events[eventKey], 0, null, ended, invalidate);
+                    return new MusicStart(voice, voice == null);
                 }
-                catch (Exception ex) { return new MusicStart(null, true, ex.GetBaseException().Message); }
+                catch (Exception ex)
+                {
+                    warnOnce("music:" + batch.Owner + ":" + eventKey, $"播放 {batch.Owner} 的音乐事件 {eventKey} 失败：{ex}");
+                    return new MusicStart(null, true);
+                }
             };
         }
     }
@@ -41,7 +46,6 @@ namespace DTMAPI.Modules.Audio
     {
         internal readonly OwnedSoundBank.Voice? Voice;
         internal readonly bool Failed;
-        internal readonly string Detail;
-        internal MusicStart(OwnedSoundBank.Voice? voice, bool failed, string detail) { Voice = voice; Failed = failed; Detail = detail; }
+        internal MusicStart(OwnedSoundBank.Voice? voice, bool failed) { Voice = voice; Failed = failed; }
     }
 }

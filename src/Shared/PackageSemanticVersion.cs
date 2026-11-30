@@ -1,11 +1,11 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace DTMAPI.Internal.Authoring
 {
-    // Deliberately separate from Runtime minimum/game/SDK coordinate comparison.
     // Numeric components are strings: SemVer imposes no Int32/Int64 size ceiling.
     internal sealed class PackageSemanticVersion : IComparable<PackageSemanticVersion>
     {
@@ -19,21 +19,52 @@ namespace DTMAPI.Internal.Authoring
         public string Text { get; }
         public bool IsPrerelease => prerelease.Length != 0;
 
-        public static PackageSemanticVersion Parse(string text)
+        public static PackageSemanticVersion Parse(string text) =>
+            ReadSemanticVersion(text, out var error) ?? throw new InvalidDataException(error);
+
+        internal static PackageSemanticVersion? ReadSemanticVersion(string text, out string error)
         {
-            if (text == null || text.Length > 4096) throw new InvalidDataException("dependency-version-invalid: expected complete SemVer 2.");
+            error = "dependency-version-invalid: expected complete SemVer 2.";
+            if (text == null || text.Length > 4096) return null;
             Match match = Syntax.Match(text);
-            if (!match.Success) throw new InvalidDataException("dependency-version-invalid: " + text);
+            if (!match.Success)
+            {
+                error = "dependency-version-invalid: " + text;
+                return null;
+            }
             string[] pre = match.Groups[4].Success ? match.Groups[4].Value.Split('.') : Array.Empty<string>();
             if (pre.Any(part => Numeric(part) && part.Length > 1 && part[0] == '0'))
-                throw new InvalidDataException("dependency-version-invalid: numeric prerelease has a leading zero: " + text);
-            return new PackageSemanticVersion(text, new[] { match.Groups[1].Value, match.Groups[2].Value, match.Groups[3].Value }, pre);
+            {
+                error = "dependency-version-invalid: numeric prerelease has a leading zero: " + text;
+                return null;
+            }
+            return new PackageSemanticVersion(text, new[] { match.Groups[1].Value, match.Groups[2].Value, match.Groups[3].Value, "0" }, pre);
+        }
+
+        // Runtime versions historically accept two to four numeric components and ignore suffixes.
+        internal static int? CompareRuntimeToMinimum(string actual, string minimum)
+        {
+            if (string.IsNullOrWhiteSpace(minimum)) return 0;
+            var installed = ReadRuntimeVersion(actual);
+            var requested = ReadRuntimeVersion(minimum);
+            return installed == null || requested == null ? (int?)null : installed.CompareTo(requested);
+        }
+
+        private static PackageSemanticVersion? ReadRuntimeVersion(string text)
+        {
+            string numeric = text.Trim();
+            int suffix = numeric.IndexOfAny(new[] { '-', '+' });
+            if (suffix >= 0) numeric = numeric.Substring(0, suffix);
+            if (!Version.TryParse(numeric, out var version)) return null;
+            string Component(int n) => Math.Max(n, 0).ToString(CultureInfo.InvariantCulture);
+            var parts = new[] { Component(version.Major), Component(version.Minor), Component(version.Build), Component(version.Revision) };
+            return new PackageSemanticVersion(text, parts, Array.Empty<string>());
         }
 
         public int CompareTo(PackageSemanticVersion? other)
         {
             if (other == null) return 1;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < core.Length; i++)
             { int result = CompareNumeric(core[i], other.core[i]); if (result != 0) return result; }
             if (!IsPrerelease || !other.IsPrerelease) return IsPrerelease == other.IsPrerelease ? 0 : IsPrerelease ? -1 : 1;
             for (int i = 0; i < Math.Min(prerelease.Length, other.prerelease.Length); i++)

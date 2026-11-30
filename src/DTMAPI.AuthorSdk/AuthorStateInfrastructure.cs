@@ -6,7 +6,6 @@ namespace DTMAPI.AuthorSdk;
 
 internal static class AuthorStatePaths
 {
-    public const int SchemaVersion = 1;
 
     public static string CanonicalGameRoot(string gameRoot) => Path.GetFullPath(gameRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
@@ -26,10 +25,6 @@ internal static class AuthorStatePaths
         return Path.Combine(baseRoot, "installations", GameRootKey(gameRoot));
     }
 
-    public static string SourceStatePath(string gameRoot) => Path.Combine(InstallationStateRoot(gameRoot), "source-state.json");
-    public static string WorkshopSnapshotPath(string gameRoot) => Path.Combine(InstallationStateRoot(gameRoot), "workshop-subscriptions.json");
-    public static string DeploymentJournalPath(string gameRoot, string uniqueId) => Path.Combine(InstallationStateRoot(gameRoot), "deployments", uniqueId + ".journal.json");
-    public static string SourceSnapshotPath(string gameRoot, string snapshotId) => Path.Combine(InstallationStateRoot(gameRoot), "source-snapshots", snapshotId + ".json");
     public static string LockPath(string gameRoot) => Path.Combine(InstallationStateRoot(gameRoot), "operation.lock");
 }
 

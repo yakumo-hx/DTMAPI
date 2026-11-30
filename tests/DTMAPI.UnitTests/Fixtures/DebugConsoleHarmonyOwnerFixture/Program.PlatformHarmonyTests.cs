@@ -15,6 +15,8 @@ namespace DTMAPI.DebugConsoleHarmonyOwnerFixture
         private static int platformFinalizerCalls;
         private static Action<MethodBase>? cleanupRebuildAction;
 
+        private static object? Invoke(object target, string name, params object[] args) => target.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.Invoke(target, args);
+
         private static object CreatePatchCleanup() => Activator.CreateInstance(
             typeof(DolocTownGameBridge).Assembly.GetType("DTMAPI.GameBridge.DolocTown.HarmonyModPatchCleanup", true)!, true)!;
 

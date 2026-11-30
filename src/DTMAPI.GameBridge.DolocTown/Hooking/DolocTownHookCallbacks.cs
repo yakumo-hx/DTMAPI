@@ -7,20 +7,7 @@ namespace DTMAPI.GameBridge.DolocTown
 {
     public static class DolocTownHookCallbacks
     {
-        private const int HookCallbackShortLogLimit = 3;
-        private static readonly TimeSpan HookCallbackSummaryInterval = TimeSpan.FromSeconds(30);
-        private static readonly Dictionary<string, HookCallbackFailureState> hookCallbackFailures = new Dictionary<string, HookCallbackFailureState>(StringComparer.Ordinal);
-        private static DtmApiRuntime? runtime;
-
-        public static DtmApiRuntime? Runtime
-        {
-            get => runtime;
-            set
-            {
-                runtime = value;
-                ResetHookCallbackFailureThrottle();
-            }
-        }
+        public static DtmApiRuntime? Runtime { get; set; }
 
         public static DolocTownGameBridge? Bridge { get; set; }
         public static void LoadGamePrefix(int index)
@@ -36,15 +23,8 @@ namespace DTMAPI.GameBridge.DolocTown
 
         public static void NormalGameFramePostfix()
         {
-            try
-            {
-                SafeCallback("Platform.ObserveNativeFrame", () => Bridge?.ObservePlatformNativeFrame());
-                Runtime?.NotifyNativeGameFrame();
-            }
-            catch (Exception ex)
-            {
-                RecordHookCallbackFailure("NormalGameState.OnUpdate.NativeFrameDrain", ex);
-            }
+            SafeCallback("Platform.ObserveNativeFrame", () => Bridge?.ObservePlatformNativeFrame());
+            SafeCallback("NormalGameState.OnUpdate.NativeFrameDrain", () => Runtime?.NotifyNativeGameFrame());
         }
 
         public static void AfterLoadArchiveDataPostfix(bool isNewGame)
@@ -63,10 +43,6 @@ namespace DTMAPI.GameBridge.DolocTown
                 return true;
 
             __result = false;
-            RecordLifecycleCallbackFailure(
-                "SaveGame.SaveSavingFailClosed",
-                new InvalidOperationException(
-                    "A SaveSaving participant failed before the native save boundary; SaveGame was canceled."));
             return false;
         }
 
@@ -74,16 +50,16 @@ namespace DTMAPI.GameBridge.DolocTown
         {
             if (!__result)
                 return;
-            TryLifecycleCallback(
+            SafeCallback(
                 "SaveGame.NotifySaveSaved",
-                () => (Runtime ?? throw new InvalidOperationException("SaveSaved Runtime callback is unavailable.")).NotifySaveSaved(index));
+                () => (Runtime ?? throw new InvalidOperationException("保存完成回调尚未就绪。")).NotifySaveSaved(index));
 
         }
 
         public static void ReturnHomePrefix()
         {
             SafeCallback("Platform.ResetTitleObservation", () => Bridge?.ResetPlatformWorldObservation());
-            SafeCallback("ReturnHome.NotifyRequested", () => Runtime?.NotifyReturnHomeRequested("Harmony Prefix: DolocAPI.ReturnHome"));
+            SafeCallback("ReturnHome.NotifyRequested", () => Runtime?.NotifyReturnHomeRequested());
         }
 
         public static void ReturnHomePostfix()
@@ -110,7 +86,7 @@ namespace DTMAPI.GameBridge.DolocTown
             SafePostfix(
                 "Workshop.ModManager.ReloadMods",
                 () => (Bridge ?? throw new InvalidOperationException(
-                        "Workshop GameBridge callback is unavailable."))
+                        "工坊页面回调尚未就绪。"))
                     .HandleNativeModManagerReloaded(__instance));
         }
 
@@ -119,7 +95,7 @@ namespace DTMAPI.GameBridge.DolocTown
             SafePostfix(
                 "Workshop.ModUiState.Register",
                 () => (Bridge ?? throw new InvalidOperationException(
-                        "Workshop GameBridge callback is unavailable."))
+                        "工坊页面回调尚未就绪。"))
                     .BeginOfficialModUiTransaction(__instance));
         }
 
@@ -128,7 +104,7 @@ namespace DTMAPI.GameBridge.DolocTown
             SafePostfix(
                 "Workshop.ModUiState.Hide",
                 () => (Bridge ?? throw new InvalidOperationException(
-                        "Workshop GameBridge callback is unavailable."))
+                        "工坊页面回调尚未就绪。"))
                     .BeginOfficialModUiClose(__instance));
         }
 
@@ -139,7 +115,7 @@ namespace DTMAPI.GameBridge.DolocTown
             SafePostfix(
                 "Workshop.DataPersistenceManager.SaveModManager",
                 () => (Bridge ?? throw new InvalidOperationException(
-                        "Workshop GameBridge callback is unavailable."))
+                        "工坊页面回调尚未就绪。"))
                     .ObserveOfficialModManagerSave(__0, __result));
         }
 
@@ -149,7 +125,7 @@ namespace DTMAPI.GameBridge.DolocTown
             SafePostfix(
                 "Workshop.ModUiState.Hide.CloseTransaction",
                 () => (Bridge ?? throw new InvalidOperationException(
-                        "Workshop GameBridge callback is unavailable."))
+                        "工坊页面回调尚未就绪。"))
                     .CompleteOfficialModUiClose(__instance));
         }
 
@@ -165,20 +141,6 @@ namespace DTMAPI.GameBridge.DolocTown
             }
         }
 
-        private static bool TryLifecycleCallback(string operation, Action action)
-        {
-            try
-            {
-                action();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                RecordLifecycleCallbackFailure(operation, ex);
-                return false;
-            }
-        }
-
         private static void SafePostfix(string operation, Action action)
         {
             try
@@ -191,137 +153,10 @@ namespace DTMAPI.GameBridge.DolocTown
             }
         }
 
-        private static T SafeResult<T>(string operation, T fallback, Func<T> action)
-        {
-            try
-            {
-                return action();
-            }
-            catch (Exception ex)
-            {
-                RecordHookCallbackFailure(operation, ex);
-                return fallback;
-            }
-        }
+        private static void RecordLifecycleCallbackFailure(string operation, Exception ex) =>
+            Runtime?.Diagnostics.RecordErrorOnce("DTMAPI.GameBridge", "生命周期回调失败：" + operation, ex.ToString());
 
-        private static bool SafePrefix(string operation, Func<bool> action, bool fallback = true)
-        {
-            try
-            {
-                return action();
-            }
-            catch (Exception ex)
-            {
-                RecordHookCallbackFailure(operation, ex);
-                return fallback;
-            }
-        }
-
-        private static void RecordLifecycleCallbackFailure(string operation, Exception ex)
-        {
-            try
-            {
-                Runtime?.Diagnostics.RecordError("DTMAPI.GameBridge.Lifecycle", "Lifecycle callback failed: " + operation + ".", ex.ToString());
-                Runtime?.RuntimeMonitor.Log("Lifecycle callback failed operation=" + operation + " error=" + ex.GetType().Name + ": " + ex.Message, LogLevel.Error);
-            }
-            catch
-            {
-                // Harmony callbacks must never rethrow diagnostics failures into native gameplay.
-            }
-        }
-
-        private static void RecordHookCallbackFailure(string operation, Exception ex)
-        {
-            try
-            {
-                HookCallbackFailurePublication publication = RecordHookCallbackFailureState(operation, ex);
-                if (publication.RecordDiagnosticsError)
-                    Runtime?.Diagnostics.RecordError("DTMAPI.GameBridge.HookCallback", "Hook callback failed: " + operation + ".", ex.ToString());
-
-                if (publication.LogMode == HookCallbackFailureLogMode.Full)
-                    Runtime?.RuntimeMonitor.Log("Hook callback failed operation=" + operation + " error=" + ex.GetType().Name + ": " + ex.Message, LogLevel.Error);
-                else if (publication.LogMode == HookCallbackFailureLogMode.Short)
-                    Runtime?.RuntimeMonitor.Log("Repeated hook callback failure operation=" + operation + " count=" + publication.Count + " error=" + ex.GetType().Name + ": " + ex.Message, LogLevel.Warn);
-                else if (publication.LogMode == HookCallbackFailureLogMode.Summary)
-                    Runtime?.RuntimeMonitor.Log("Throttled hook callback failures operation=" + operation + " count=" + publication.Count + " lastError=" + ex.GetType().Name + ": " + ex.Message, LogLevel.Warn);
-            }
-            catch
-            {
-                // Harmony callbacks must never rethrow diagnostics failures into native gameplay.
-            }
-        }
-
-        private static HookCallbackFailurePublication RecordHookCallbackFailureState(string operation, Exception ex)
-        {
-            string key = string.IsNullOrWhiteSpace(operation) ? "<unknown>" : operation;
-            DateTimeOffset now = DateTimeOffset.UtcNow;
-            if (!hookCallbackFailures.TryGetValue(key, out HookCallbackFailureState? state))
-            {
-                state = new HookCallbackFailureState();
-                hookCallbackFailures[key] = state;
-            }
-
-            state.Count++;
-            state.LastError = ex.GetType().Name + ": " + ex.Message;
-            state.LastSeenAtUtc = now;
-
-            if (state.Count == 1)
-            {
-                state.LastPublishedAtUtc = now;
-                return new HookCallbackFailurePublication(true, HookCallbackFailureLogMode.Full, state.Count);
-            }
-
-            if (state.Count <= HookCallbackShortLogLimit)
-            {
-                state.LastPublishedAtUtc = now;
-                return new HookCallbackFailurePublication(false, HookCallbackFailureLogMode.Short, state.Count);
-            }
-
-            if (now - state.LastPublishedAtUtc >= HookCallbackSummaryInterval)
-            {
-                state.LastPublishedAtUtc = now;
-                return new HookCallbackFailurePublication(false, HookCallbackFailureLogMode.Summary, state.Count);
-            }
-
-            return new HookCallbackFailurePublication(false, HookCallbackFailureLogMode.None, state.Count);
-        }
-
-        private static void ResetHookCallbackFailureThrottle()
-        {
-            hookCallbackFailures.Clear();
-        }
-
-        private sealed class HookCallbackFailureState
-        {
-            public int Count { get; set; }
-            public string LastError { get; set; } = string.Empty;
-            public DateTimeOffset LastSeenAtUtc { get; set; }
-            public DateTimeOffset LastPublishedAtUtc { get; set; }
-        }
-
-        private readonly struct HookCallbackFailurePublication
-        {
-            public HookCallbackFailurePublication(bool recordDiagnosticsError, HookCallbackFailureLogMode logMode, int count)
-            {
-                RecordDiagnosticsError = recordDiagnosticsError;
-                LogMode = logMode;
-                Count = count;
-            }
-
-            public bool RecordDiagnosticsError { get; }
-
-            public HookCallbackFailureLogMode LogMode { get; }
-
-            public int Count { get; }
-        }
-
-        private enum HookCallbackFailureLogMode
-        {
-            None,
-            Full,
-            Short,
-            Summary
-        }
+        private static void RecordHookCallbackFailure(string operation, Exception ex) =>
+            Runtime?.Diagnostics.RecordErrorOnce("DTMAPI.GameBridge", "游戏回调失败：" + operation, ex.ToString());
     }
 }
-

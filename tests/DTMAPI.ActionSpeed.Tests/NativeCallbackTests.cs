@@ -92,7 +92,7 @@ internal static class NativeCallbackTests
 
     private static NativeActions NewOwner()
     {
-        var owner = new NativeActions(() => new ActionConfig());
+        var owner = new NativeActions(() => new ActionConfig(), (_, ex) => throw ex);
         owner.RegisterOperation(Outer, NativeAction.Fuel);
         owner.RegisterOperation(Inner, NativeAction.PlantSeed);
         return owner;

@@ -9,12 +9,6 @@ namespace Yuuka.DTMAPI.AnimalHusbandryProgress
         [DataMember] public string ColorPreset { get; set; } = "Orange";
         [DataMember] public string ProgressColorHex { get; set; } = "FF942E";
 
-        internal AnimalHusbandryConfig Copy() => new AnimalHusbandryConfig
-        {
-            ColorPreset = ColorPreset,
-            ProgressColorHex = ProgressColorHex
-        };
-
         internal void Normalize()
         {
             ColorPreset = NormalizeChoice(ColorPreset, "Orange", "Orange", "Green", "Blue", "Pink", "White", "Custom");
@@ -26,7 +20,7 @@ namespace Yuuka.DTMAPI.AnimalHusbandryProgress
         private static string NormalizeChoice(string value, string fallback, params string[] allowed)
         {
             foreach (string option in allowed)
-                if (option.Equals(value ?? string.Empty, StringComparison.OrdinalIgnoreCase)) return option;
+                if (option.Equals(value, StringComparison.OrdinalIgnoreCase)) return option;
             return fallback;
         }
 

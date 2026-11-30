@@ -4,9 +4,7 @@
   </PropertyGroup>
   <Import Project="../DTMAPI.UnitTests/Suite.props" />
   <ItemGroup>
-    <Compile Include="../../mods/FishBreedingAssistant/src/Native/FishBreedingNativeRuntime.cs" Link="Product/FishBreedingNativeRuntime.cs" />
-    <Compile Include="../../mods/FishBreedingAssistant/src/Native/FishBreedingCallbacks.cs" Link="Product/FishBreedingCallbacks.cs" />
-    <Compile Remove="NativeProbe/**/*.cs" />
+    <Compile Include="../../mods/FishBreedingAssistant/src/FishRoeTitle.cs" Link="Product/FishRoeTitle.cs" />
     <ProjectReference Include="../../src/DTMAPI.Abstractions/DTMAPI.Abstractions.csproj" />
   </ItemGroup>
 </Project>

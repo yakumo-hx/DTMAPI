@@ -14,7 +14,8 @@ public static class AuthorApplication
             ParsedCommand command = ParsedCommand.Parse(args);
             if (command.Name is "help" or "-h" or "--help")
             {
-                await output.WriteAsync(HelpText).ConfigureAwait(false);
+                string version = typeof(AuthorApplication).Assembly.GetName().Version!.ToString(3);
+                await output.WriteAsync("DTMAPI " + version + " optional author tools\n" + HelpText).ConfigureAwait(false);
                 return 0;
             }
 
@@ -27,17 +28,6 @@ public static class AuthorApplication
 
             if (command.Name is "upload" or "publish")
                 return await WriteFailureAsync(command, output, error, 2, "SDK002", "Author SDK 0.1.0 does not create Workshop items, store credentials, or upload.").ConfigureAwait(false);
-
-            if (IsPausedLegacyGameModsMutation(command))
-            {
-                return await WriteFailureAsync(
-                    command,
-                    output,
-                    error,
-                    1,
-                    "SDK003",
-                    "Legacy <game>/Mods source local select is paused. Install packages into official MODS with deploy/install-local and enable through the game's Mod UI. Historical status, recover, withdraw and source local clear remain available.").ConfigureAwait(false);
-            }
 
             CommandReport report = command.Name switch
             {
@@ -56,7 +46,6 @@ public static class AuthorApplication
                 "withdraw" => OptionalTools.Withdraw(command),
                 "recover" => OptionalTools.Recover(command),
                 "deployment-status" => OptionalTools.Status(command),
-                "source" => SourceStateService.Execute(command),
                 _ => throw new CommandLineException("Unknown command '" + command.Name + "'. Run dtmapi-author help.")
             };
 
@@ -82,14 +71,6 @@ public static class AuthorApplication
     {
         await WriteReportAsync(command.Json, Failure(command.Name, code, message), output, error).ConfigureAwait(false);
         return exitCode;
-    }
-
-    private static bool IsPausedLegacyGameModsMutation(ParsedCommand command)
-    {
-        return command.Name == "source" &&
-               command.Positionals.Count >= 2 &&
-               command.Positionals[0].Equals("local", StringComparison.OrdinalIgnoreCase) &&
-               command.Positionals[1].Equals("select", StringComparison.OrdinalIgnoreCase);
     }
 
     private static CommandReport Failure(string command, string code, string message)
@@ -139,7 +120,6 @@ public static class AuthorApplication
     }
 
     private const string HelpText = """
-DTMAPI 0.7.5 optional author tools
   new codemod|contentpack <directory> --id Author.Mod [--references <API-directory>]
   build|restore <project-or-directory> [standard dotnet arguments]
   native-references <DLL-or-directory> [...] --output <directory>

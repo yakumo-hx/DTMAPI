@@ -9,6 +9,8 @@ namespace DTMAPI.Core.Services
 {
     internal sealed class ModRegistryService : IModRegistry
     {
+        internal Action<string, Action>? TrackEntryRegistration { get; set; }
+
         private readonly Dictionary<string, ProviderRegistration> providers = new Dictionary<string, ProviderRegistration>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<ApiRegistrationKey, ApiRegistration> apis = new Dictionary<ApiRegistrationKey, ApiRegistration>(ApiRegistrationKeyComparer.Instance);
         private readonly Dictionary<OwnerBoundFacadeKey, object> ownerBoundFacades = new Dictionary<OwnerBoundFacadeKey, object>(OwnerBoundFacadeKeyComparer.Instance);
@@ -40,6 +42,15 @@ namespace DTMAPI.Core.Services
             }
             else providers.Add(id, new ProviderRegistration(id, ProviderOrigin.Runtime));
         }
+        // 运行时自己没有要给 Mod 的 API，但 Mod 会把它写成依赖：登记它的 ID 和版本。
+        internal void RegisterRuntimeProvider(IManifest owner)
+        {
+            ReserveRuntimeProvider(owner.UniqueID);
+            var provider = providers[owner.UniqueID];
+            provider.Metadata = owner;
+            provider.Version = owner.Version;
+            provider.Available = true;
+        }
         public bool IsLoaded(string uniqueId) => providers.TryGetValue(uniqueId, out var provider) && provider.Available;
         public IManifest? Get(string uniqueId) => providers.TryGetValue(uniqueId, out var provider) && provider.Available ? provider.Metadata : null;
         public IReadOnlyList<IManifest> GetAll() => providers.Values.Where(p => p.Available && p.Metadata != null).Select(p => p.Metadata!).OrderBy(m => m.UniqueID, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -59,17 +70,13 @@ namespace DTMAPI.Core.Services
             return new OwnerBoundModRegistry(this, owner, ensureOwnerActive);
         }
 
-        // A content activation has a narrower lifetime than its package. Do not
-        // reuse a facade captured under a sibling unit or retired Host guard.
-        internal IModRegistry CreateContentBoundRegistry(IManifest owner, Action guard)
-            => new OwnerBoundModRegistry(this, owner, guard, new object());
-
         internal void RegisterApiForOwner<TApi>(IManifest owner, TApi api, IOwnerBoundApiFactory? ownerBoundFactory = null) where TApi : class
         {
             var key = new ApiRegistrationKey(owner.UniqueID, typeof(TApi));
             if (apis.ContainsKey(key))
                 throw new InvalidOperationException("Owner '" + owner.UniqueID + "' already registered API contract '" + (typeof(TApi).FullName ?? typeof(TApi).Name) + "'.");
             apis.Add(key, new ApiRegistration(api, ownerBoundFactory ?? api as IOwnerBoundApiFactory));
+            TrackEntryRegistration?.Invoke(owner.UniqueID, () => apis.Remove(key));
         }
 
         internal void RegisterProcessLifetimeApiForOwner<TApi>(IManifest owner, TApi api, IOwnerBoundApiFactory? ownerBoundFactory = null) where TApi : class
@@ -145,33 +152,23 @@ namespace DTMAPI.Core.Services
             return removed;
         }
 
-        private sealed class OwnerBoundModRegistry : IModRegistry, IDisposable
+        private sealed class OwnerBoundModRegistry : IModRegistry
         {
             private readonly ModRegistryService inner;
             private readonly IManifest owner;
             private readonly Action ensureOwnerActive;
-            private readonly object? scope;
 
-            public OwnerBoundModRegistry(ModRegistryService inner, IManifest owner, Action ensureOwnerActive, object? scope = null)
+            public OwnerBoundModRegistry(ModRegistryService inner, IManifest owner, Action ensureOwnerActive)
             {
                 this.inner = inner;
                 this.owner = owner;
                 this.ensureOwnerActive = ensureOwnerActive;
-                this.scope = scope;
             }
 
             public bool IsLoaded(string uniqueId) { ensureOwnerActive(); return inner.IsLoaded(uniqueId); }
             public IManifest? Get(string uniqueId) { ensureOwnerActive(); return inner.Get(uniqueId); }
             public IReadOnlyList<IManifest> GetAll() { ensureOwnerActive(); return inner.GetAll(); }
-            public TApi? GetApi<TApi>(string uniqueId) where TApi : class => inner.GetApiForOwner<TApi>(owner, uniqueId, ensureOwnerActive, scope);
-            public void Dispose()
-            {
-                if (scope == null) return;
-                foreach (var key in inner.ownerBoundFacades.Keys.Where(k => ReferenceEquals(k.Scope, scope)).ToArray())
-                {
-                    var facade = inner.ownerBoundFacades[key]; inner.ownerBoundFacades.Remove(key); TryDeactivateFacade(facade);
-                }
-            }
+            public TApi? GetApi<TApi>(string uniqueId) where TApi : class => inner.GetApiForOwner<TApi>(owner, uniqueId, ensureOwnerActive);
             public void RegisterApi<TApi>(TApi api) where TApi : class
             {
                 ensureOwnerActive();
@@ -179,8 +176,7 @@ namespace DTMAPI.Core.Services
             }
         }
 
-
-        private TApi? GetApiForOwner<TApi>(IManifest consumer, string providerId, Action ensureOwnerActive, object? scope = null, bool cache = true) where TApi : class
+        private TApi? GetApiForOwner<TApi>(IManifest consumer, string providerId, Action ensureOwnerActive, bool cache = true) where TApi : class
         {
             ensureOwnerActive();
             var providerKey = new ApiRegistrationKey(providerId, typeof(TApi));
@@ -190,7 +186,7 @@ namespace DTMAPI.Core.Services
             if (factory == null)
                 return api.Value as TApi;
 
-            var facadeKey = new OwnerBoundFacadeKey(consumer.UniqueID, providerId, typeof(TApi), scope);
+            var facadeKey = new OwnerBoundFacadeKey(consumer.UniqueID, providerId, typeof(TApi));
             object? facade = null;
             if (!cache || !ownerBoundFacades.TryGetValue(facadeKey, out facade))
             {
@@ -207,7 +203,14 @@ namespace DTMAPI.Core.Services
                     ensureFacadeActive();
                     if (!(facade is TApi))
                         throw new InvalidOperationException("Owner-bound API factory for provider '" + providerId + "' returned an incompatible facade for contract '" + (typeof(TApi).FullName ?? typeof(TApi).Name) + "'.");
-                    if (cache) ownerBoundFacades.Add(facadeKey, facade);
+                    if (cache)
+                    {
+                        ownerBoundFacades.Add(facadeKey, facade);
+                        TrackEntryRegistration?.Invoke(consumer.UniqueID, () =>
+                        {
+                            if (ownerBoundFacades.Remove(facadeKey)) TryDeactivateFacade(facade);
+                        });
+                    }
                 }
                 catch
                 {
@@ -288,18 +291,16 @@ namespace DTMAPI.Core.Services
 
         private readonly struct OwnerBoundFacadeKey
         {
-            public OwnerBoundFacadeKey(string consumerId, string providerId, Type contract, object? scope)
+            public OwnerBoundFacadeKey(string consumerId, string providerId, Type contract)
             {
                 ConsumerId = consumerId ?? string.Empty;
                 ProviderId = providerId ?? string.Empty;
                 Contract = contract ?? throw new ArgumentNullException(nameof(contract));
-                Scope = scope;
             }
 
             public string ConsumerId { get; }
             public string ProviderId { get; }
             public Type Contract { get; }
-            public object? Scope { get; }
         }
 
         private sealed class OwnerBoundFacadeKeyComparer : IEqualityComparer<OwnerBoundFacadeKey>
@@ -309,7 +310,7 @@ namespace DTMAPI.Core.Services
             public bool Equals(OwnerBoundFacadeKey x, OwnerBoundFacadeKey y) =>
                 OwnerEquals(x.ConsumerId, y.ConsumerId) &&
                 OwnerEquals(x.ProviderId, y.ProviderId) &&
-                x.Contract == y.Contract && ReferenceEquals(x.Scope, y.Scope);
+                x.Contract == y.Contract;
 
             public int GetHashCode(OwnerBoundFacadeKey obj)
             {
@@ -318,7 +319,7 @@ namespace DTMAPI.Core.Services
                     int hash = StringComparer.OrdinalIgnoreCase.GetHashCode(obj.ConsumerId);
                     hash = (hash * 397) ^ StringComparer.OrdinalIgnoreCase.GetHashCode(obj.ProviderId);
                     hash = (hash * 397) ^ obj.Contract.GetHashCode();
-                    return (hash * 397) ^ (obj.Scope == null ? 0 : RuntimeHelpers.GetHashCode(obj.Scope));
+                    return hash;
                 }
             }
         }
@@ -335,7 +336,6 @@ namespace DTMAPI.Core.Services
             IModRegistry modRegistry,
             IWorkshopHelper workshop,
             IUiHelper ui,
-            IDiagnosticsHelper diagnostics,
             IContentQueryHelper content,
             IInputHelper input,
             ITranslationHelper translation,
@@ -349,7 +349,6 @@ namespace DTMAPI.Core.Services
             ModRegistry = modRegistry;
             Workshop = workshop;
             UI = ui;
-            Diagnostics = diagnostics;
             Content = content;
             Input = input;
             Translation = translation;
@@ -362,7 +361,6 @@ namespace DTMAPI.Core.Services
         public IModRegistry ModRegistry { get; }
         public IWorkshopHelper Workshop { get; }
         public IUiHelper UI { get; }
-        public IDiagnosticsHelper Diagnostics { get; }
         public IContentQueryHelper Content { get; }
         public IInputHelper Input { get; }
         public ITranslationHelper Translation { get; }
@@ -379,8 +377,6 @@ namespace DTMAPI.Core.Services
             Name = mod.Manifest.Name;
             Source = mod.Source;
             RootPath = mod.RootPath;
-            IsEnabledByOfficialPath = mod.OfficialEnabled;
-            CanDTMApiToggle = mod.CanDtmApiToggle;
             WorkshopId = mod.WorkshopId;
         }
 
@@ -388,8 +384,6 @@ namespace DTMAPI.Core.Services
         public string Name { get; }
         public string Source { get; }
         public string RootPath { get; }
-        public bool IsEnabledByOfficialPath { get; }
-        public bool CanDTMApiToggle { get; }
         public ulong? WorkshopId { get; }
     }
 }

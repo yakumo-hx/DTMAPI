@@ -1,5 +1,4 @@
 {
-  "mod.loaded": "DTMAPI 大视野已加载；按 + / - 调整视野。",
   "mod.name": "DTMAPI 大视野",
   "config.section.main": "大视野",
   "config.maxScale.name": "最大视野",

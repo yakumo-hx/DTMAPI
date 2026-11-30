@@ -22,6 +22,7 @@ namespace DTMAPI.Core.Services
 
         private Task<DtmCommandResult> ExecuteCommand(Owner? requester, string commandLine, CancellationToken cancellationToken)
         {
+            RequireMainThread();
             string requestId = Guid.NewGuid().ToString("N");
             if (!TryParseCommand(commandLine, out string[] words, out string parseError))
                 return CommandRejected(requestId, "", "invalid-command", parseError);
@@ -55,7 +56,7 @@ namespace DTMAPI.Core.Services
         internal static bool TryParseCommand(string? input, out string[] words, out string error)
         {
             words = Array.Empty<string>(); error = "";
-            if (input == null || input.Length > 4096) { error = "Command input must be non-null and at most 4096 characters."; return false; }
+            if (input == null) { error = "Command input must be non-null."; return false; }
             var result = new List<string>();
             var word = new StringBuilder();
             char quote = '\0';
@@ -72,16 +73,14 @@ namespace DTMAPI.Core.Services
                     if (hasWord) { result.Add(word.ToString()); word.Clear(); hasWord = false; }
                 }
                 else { word.Append(ch); hasWord = true; }
-                if (result.Count > 64) { error = "Too many command arguments."; return false; }
             }
             if (escaped || quote != '\0') { error = "Unterminated quote or escape."; return false; }
             if (hasWord) result.Add(word.ToString());
-            if (result.Count > 65) { error = "Too many command arguments."; return false; }
             words = result.ToArray(); return true;
         }
 
         private static bool IsCommandToken(string? token)
-            => !string.IsNullOrWhiteSpace(token) && token!.Length <= 64 && token.All(ch =>
+            => !string.IsNullOrWhiteSpace(token) && token!.All(ch =>
                 (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.');
 
         private IDisposable RegisterCommand(Owner owner, string name, Action<IDtmCommandContext> handler,
@@ -91,11 +90,10 @@ namespace DTMAPI.Core.Services
             if (handler == null) throw new ArgumentNullException(nameof(handler));
             if (!IsCommandToken(name) || (alias != null && (!IsCommandToken(alias) || alias.Equals("help", StringComparison.OrdinalIgnoreCase))))
                 throw new ArgumentException("Command name/alias must contain only letters, digits, '.', '_' or '-'; help is reserved as an alias.");
-            if (description == null || description.Length > 512 || parameters == null || parameters.Length > 256)
-                throw new ArgumentException("Command description/parameters are missing or too long.");
+            if (description == null || parameters == null)
+                throw new ArgumentException("Command description/parameters are missing.");
             owner.RequireActive();
             if (snapshot.Phase == DtmRuntimePhase.ShuttingDown) throw new ObjectDisposedException(nameof(PlatformRuntimeServices));
-            if (owner.Commands.Count >= 64) throw new InvalidOperationException("Owner command capacity exceeded.");
             string canonical = owner.Id + "/" + name;
             foreach (string key in alias == null ? new[] { canonical } : new[] { canonical, alias })
                 if (commands.TryGetValue(key, out Command conflict)) throw new InvalidOperationException("Command '" + key + "' is already registered by " + conflict.Owner.Id + ".");
@@ -103,6 +101,7 @@ namespace DTMAPI.Core.Services
             commands.Add(canonical, command);
             if (alias != null) commands.Add(alias, command);
             owner.Commands.Add(command);
+            TrackEntryRegistration?.Invoke(owner.Id, command.Dispose);
             return command;
         }
 
@@ -130,7 +129,6 @@ namespace DTMAPI.Core.Services
         {
             private readonly Func<bool> isMainThread;
             private readonly List<string> lines = new List<string>();
-            private int characters;
             private bool closed;
             public string RequestId { get; }
             public string OwnerId { get; }
@@ -141,8 +139,9 @@ namespace DTMAPI.Core.Services
             public bool WriteLine(string text)
             {
                 if (!isMainThread()) throw new InvalidOperationException("Command output is synchronous and Runtime-thread only.");
-                if (closed || text == null || lines.Count >= 32 || text.Length > 4096 - characters) return false;
-                lines.Add(text); characters += text.Length; return true;
+                if (closed || text == null) return false;
+                lines.Add(text);
+                return true;
             }
             internal void Close()
             {

@@ -25,17 +25,15 @@ namespace DTMAPI.UnitTests
                 File.WriteAllText(Path.Combine(package, "manifest.json"),
                     "{\"UniqueID\":\"Mechanism.Explicit\",\"Version\":\"October preview\",\"Type\":\"CodeMod\",\"EntryDll\":\"./bin/../bin/Entry.dll\",\"EntryType\":\"DTMAPI.DemandEntryFixture.ExplicitMod\"}");
                 var runtime = new DtmApiRuntime(new FakeHost(game));
-                runtime.Start();
+                runtime.Start(string.Empty);
                 Assert(runtime.ModRegistry.IsLoaded("Mechanism.Explicit"), "Explicit entry loads with an absent optional AssemblyRef, an unresolved adjacent type, a duplicate basename and a display-only version. " + string.Join(" | ", runtime.Diagnostics.GetErrors().Select(e => e.Details)));
                 var assembly = AppDomain.CurrentDomain.GetAssemblies().First(a => a.GetName().Name == assemblyName);
                 var type = assembly.GetType("DTMAPI.DemandEntryFixture.ExplicitMod")!;
                 AssertThrows<System.Reflection.ReflectionTypeLoadException>(() => assembly.GetTypes(), "The fixture really has an unresolved type; the successful entry must not depend on full enumeration.");
                 runtime.Update();
                 Assert((int)type.GetField("UpdateCount")!.GetValue(null)! > 0, "The actual Mod callback executes.");
-                runtime.DeactivateOwner("Mechanism.Explicit", ModOwnerCleanupReason.EntryFailed, false);
-                Assert((int)type.GetField("DisposeCount")!.GetValue(null)! == 1 && CountCoreOwnerRootsForTest(runtime, "Mechanism.Explicit") == 0,
-                    "Dispose can unsubscribe and release input after admission for new work has stopped.");
-                runtime.NotifyRuntimeShutdown("common-boundary");
+                runtime.NotifyRuntimeShutdown();
+                Assert((int)type.GetField("DisposeCount")!.GetValue(null)! == 1, "Shutdown disposes the loaded Mod.");
             }
             finally
             {
@@ -50,10 +48,10 @@ namespace DTMAPI.UnitTests
             File.Copy(Path.Combine(AppContext.BaseDirectory, "demand-fixtures", payload + ".dll"), provider.PathFor("Provider.dll"));
             var providerManifest = provider.Manifest; providerManifest.UniqueID = "Boundary.Provider"; providerManifest.EntryDll = "Provider.dll";
             var ownManifest = own.Manifest;
-            ownManifest.DependencyContract = PackageDependencyContract.ReadManifest(Encoding.UTF8.GetBytes(
-                "{\"UniqueID\":\"Optional.Package\",\"Dependencies\":[{\"UniqueID\":\"Boundary.Provider\"}]}"));
+            ownManifest.PackageDependencies = ReadDependencyManifest(
+                    "{\"UniqueID\":\"Optional.Package\",\"Dependencies\":[{\"UniqueID\":\"Boundary.Provider\"}]}").Dependencies;
             providerManifest.Version = "author preview";
-            DiscoveredMod Mod(ManifestModel manifest, OptionalPackageFixture fixture) => new DiscoveredMod(manifest, fixture.Root, fixture.ManifestPath, "Local", null, true, false, "Local." + manifest.UniqueID, true, "");
+            DiscoveredMod Mod(ManifestModel manifest, OptionalPackageFixture fixture) => new DiscoveredMod(manifest, fixture.Root, fixture.ManifestPath, "Local", null, true, "Local." + manifest.UniqueID, "");
             using var loader = new DependencyAssemblyLoader(new[] { Mod(ownManifest, own), Mod(providerManifest, provider) },
                 Array.Empty<System.Collections.Generic.KeyValuePair<string, string>>(), _ => { }, own.Root);
             var exported = loader.LoadEntry(providerManifest.UniqueID, provider.PathFor("Provider.dll"));
@@ -75,7 +73,7 @@ namespace DTMAPI.UnitTests
             File.Copy(Path.Combine(AppContext.BaseDirectory, "demand-fixtures", payload + ".dll"), fixture.PathFor("lib/private/" + payload + ".dll"));
             File.WriteAllText(fixture.PathFor("lib/private/Unused.dll"), "invalid unused DLL");
             var manifest = fixture.Manifest; manifest.EntryDll = entry + ".dll";
-            var mod = new DiscoveredMod(manifest, fixture.Root, fixture.ManifestPath, "Local", null, true, false, "Local.Demand", true, "");
+            var mod = new DiscoveredMod(manifest, fixture.Root, fixture.ManifestPath, "Local", null, true, "Local.Demand", "");
             using var loader = new DependencyAssemblyLoader(new[] { mod }, Array.Empty<System.Collections.Generic.KeyValuePair<string, string>>(), _ => { }, fixture.Root);
             var code = loader.LoadEntry(manifest.UniqueID, fixture.PathFor(entry + ".dll"));
             Assert(loader.GetBindings().Count == 1, "Entry binding does not eagerly load other DLLs.");
@@ -100,7 +98,7 @@ namespace DTMAPI.UnitTests
             Directory.CreateDirectory(Path.GetDirectoryName(libraryPath)!);
             File.Copy(Path.Combine(AppContext.BaseDirectory, library + ".dll"), libraryPath);
             var manifest = fixture.Manifest;
-            var mod = new DiscoveredMod(manifest, fixture.Root, fixture.ManifestPath, "Local", null, true, false, "Local.Test", true, "");
+            var mod = new DiscoveredMod(manifest, fixture.Root, fixture.ManifestPath, "Local", null, true, "Local.Test", "");
             using var loader = new DependencyAssemblyLoader(new[] { mod }, Array.Empty<System.Collections.Generic.KeyValuePair<string, string>>(), _ => { }, fixture.Root);
             Assert(loader.GetBindings().Count == 0, "Candidate discovery leaves deferred implementation uninspected and unloaded.");
             var implementation = loader.LoadDeclaredAssembly(manifest.UniqueID, library);
@@ -110,7 +108,7 @@ namespace DTMAPI.UnitTests
             string replacementPath = replacement.PathFor("lib/private/" + library + ".dll");
             Directory.CreateDirectory(Path.GetDirectoryName(replacementPath)!);
             File.Copy(Path.Combine(AppContext.BaseDirectory, "conflicting-fixture", library + ".dll"), replacementPath);
-            var second = new DiscoveredMod(replacement.Manifest, replacement.Root, replacement.ManifestPath, "Local", null, true, false, "Local.Test", true, "");
+            var second = new DiscoveredMod(replacement.Manifest, replacement.Root, replacement.ManifestPath, "Local", null, true, "Local.Test", "");
             using var next = new DependencyAssemblyLoader(new[] { second }, Array.Empty<System.Collections.Generic.KeyValuePair<string, string>>(), _ => { }, replacement.Root);
             bool conflict = false;
             try
@@ -208,8 +206,8 @@ namespace DTMAPI.UnitTests
                 var a = first.Manifest; a.UniqueID = "Visible.First";
                 var b = second.Manifest; b.UniqueID = "Visible.Second";
                 var own = consumer.Manifest;
-                own.DependencyContract = PackageDependencyContract.ReadManifest(Encoding.UTF8.GetBytes(
-                    "{\"UniqueID\":\"Optional.Package\",\"Dependencies\":[{\"UniqueID\":\"" + (reverse ? b.UniqueID : a.UniqueID) + "\"},{\"UniqueID\":\"" + (reverse ? a.UniqueID : b.UniqueID) + "\"}]}"));
+                own.PackageDependencies = ReadDependencyManifest(
+                    "{\"UniqueID\":\"Optional.Package\",\"Dependencies\":[{\"UniqueID\":\"" + (reverse ? b.UniqueID : a.UniqueID) + "\"},{\"UniqueID\":\"" + (reverse ? a.UniqueID : b.UniqueID) + "\"}]}").Dependencies;
                 foreach (var fixture in new[] { first, second })
                 {
                     Directory.CreateDirectory(fixture.PathFor("lib/shared"));
@@ -217,7 +215,7 @@ namespace DTMAPI.UnitTests
                     File.WriteAllText(fixture.PathFor("lib/shared/Ambiguous.dll"), "Never read: multiple providers are ambiguous.");
                     File.WriteAllText(fixture.PathFor("lib/private/Hidden.dll"), "Not visible to other Mods.");
                 }
-                DiscoveredMod Mod(ManifestModel value, OptionalPackageFixture fixture) => new DiscoveredMod(value, fixture.Root, fixture.ManifestPath, "Local", null, true, false, "Local." + value.UniqueID, true, "");
+                DiscoveredMod Mod(ManifestModel value, OptionalPackageFixture fixture) => new DiscoveredMod(value, fixture.Root, fixture.ManifestPath, "Local", null, true, "Local." + value.UniqueID, "");
                 var mods = new[] { Mod(own, consumer), Mod(a, first), Mod(b, second) };
                 using var loader = new DependencyAssemblyLoader(reverse ? mods.Reverse() : mods, Array.Empty<System.Collections.Generic.KeyValuePair<string, string>>(), _ => { }, consumer.Root);
                 var entry = loader.LoadEntry(own.UniqueID, consumer.EntryPath);
@@ -237,7 +235,7 @@ namespace DTMAPI.UnitTests
                 File.Copy(Path.Combine(AppContext.BaseDirectory, "demand-fixtures", name + ".dll"), fixture.PathFor("lib/private/nested/" + name + ".dll"));
             File.WriteAllText(fixture.PathFor(payload + ".dll"), "The entry-directory candidate must not shadow the actual nested caller.");
             var manifest = fixture.Manifest;
-            var mod = new DiscoveredMod(manifest, fixture.Root, fixture.ManifestPath, "Local", null, true, false, "Local.NestedCaller", true, "");
+            var mod = new DiscoveredMod(manifest, fixture.Root, fixture.ManifestPath, "Local", null, true, "Local.NestedCaller", "");
             using var loader = new DependencyAssemblyLoader(new[] { mod }, Array.Empty<System.Collections.Generic.KeyValuePair<string, string>>(), _ => { }, fixture.Root);
             var bridge = loader.LoadDeclaredAssembly(manifest.UniqueID, caller);
             var resolve = new Func<System.Reflection.Assembly>(() => loader.ResolveRequest(new System.Reflection.AssemblyName(payload), null)!);
@@ -248,10 +246,10 @@ namespace DTMAPI.UnitTests
         private static void RuntimeManifestUsesInfoAndOptionalDependencies()
         {
             var fixture = new OptionalPackageFixture();
-            File.WriteAllText(fixture.ManifestPath, "{\"ManifestVersion\":2,\"UniqueID\":\"Optional.Package\",\"Type\":\"CodeMod\",\"EntryDll\":\"" + Path.GetFileName(fixture.EntryPath) + "\",\"Version\":\"9.9.9\",\"Name\":\"obsolete\"}");
+            File.WriteAllText(fixture.ManifestPath, "{\"ManifestVersion\":2,\"UniqueID\":\"Optional.Package\",\"Type\":\"CodeMod\",\"EntryDll\":\"" + Path.GetFileName(fixture.EntryPath) + "\",\"MinimumDTMApiVersion\":\"" + DtmApiRuntime.ApiVersion + ".0\",\"Version\":\"9.9.9\",\"Name\":\"obsolete\"}");
             File.WriteAllText(fixture.PathFor("info.json"), "{\"name\":\"Actual name\",\"author\":\"Actual author\",\"version\":\"2.3.4\"}");
             var manifest = fixture.Manifest;
-            Assert(manifest.Version == "2.3.4" && manifest.Name == "Actual name" && manifest.DependencyContract!.Dependencies.Count == 0,
+            Assert(manifest.Version == "2.3.4" && manifest.Name == "Actual name" && manifest.PackageDependencies.Count == 0,
                 "V2 reads presentation/version from info.json and supports an absent Dependencies field.");
             File.Delete(fixture.PathFor("info.json"));
             Assert(fixture.Manifest.Version == "" && fixture.Manifest.Name == "Optional.Package", "Missing display data does not invent a version or fail code admission.");
@@ -259,7 +257,7 @@ namespace DTMAPI.UnitTests
                 foreach (string selector in new[] { "2", "999", "\"damaged\"", "null", "{}" })
                 {
                     File.WriteAllText(fixture.ManifestPath, "{\"ManifestVersion\":" + format + ",\"UniqueID\":\"Optional.Package\",\"Type\":\"CodeMod\",\"EntryDll\":\"" + Path.GetFileName(fixture.EntryPath) + "\",\"DependencyContractVersion\":" + selector + "}");
-                    Assert(fixture.Manifest.DependencyContract!.Dependencies.Count == 0, "Historical selector values do not gate either supported manifest format.");
+                    Assert(fixture.Manifest.PackageDependencies.Count == 0, "Historical selector values do not gate either supported manifest format.");
                 }
         }
 

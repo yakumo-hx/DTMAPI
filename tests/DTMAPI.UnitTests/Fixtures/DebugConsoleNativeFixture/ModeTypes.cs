@@ -7,6 +7,7 @@ public static partial class DolocAPI
     public static DolocTown.GameData.ArchiveDataHandle archiveHandle { get; set; } = new DolocTown.GameData.ArchiveDataHandle();
     public static DolocTown.TimeScaleManager timeScaleManager { get; set; } = new DolocTown.TimeScaleManager();
     public static FixtureGameLoop gameLoop { get; } = new FixtureGameLoop();
+    public static readonly FixtureUi uiSystem = new FixtureUi();
     public static int Loads;
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool LoadGame(int slot) { Loads++; archiveHandle = new DolocTown.GameData.ArchiveDataHandle(); return true; }
@@ -23,18 +24,10 @@ namespace DolocTown
     public sealed class TimeScaleManager
     {
         public float Value = 1;
-        public bool FailWrite, FailRead, FailReadAfterWrite;
-        public int Writes;
-        public float currentTimeScale
-        {
-            get { if (FailRead) { FailRead = false; throw new InvalidOperationException("read fault"); } return Value; }
-        }
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public void SetTimeScale(float value, bool showTip)
+        public void SetTimeScale(float value, bool showTip = false)
         {
-            if (FailWrite) { FailWrite = false; throw new InvalidOperationException("write fault"); }
-            Value = value; Writes++;
-            if (FailReadAfterWrite) { FailReadAfterWrite = false; FailRead = true; }
+            Value = UnityEngine.Time.timeScale = value;
         }
     }
 }
@@ -64,3 +57,15 @@ namespace DolocTown.GameData
         public static void _CostEnergyNoProtect(ArchiveDataHandle archive, int value) { archive.farmData.agentData.energy -= value; }
     }
 }
+
+public sealed class FixtureUi
+{
+    public FixtureStatusBar? agentStatusBar;
+}
+public sealed class FixtureStatusBar
+{
+    public void UpdateHealth() { }
+    public void UpdateEnergy() { }
+    public void UpdateSpirit() { }
+}
+namespace UnityEngine { public static class Time { public static float timeScale = 1; } }

@@ -6,7 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace DTMAPI.Modules.Monsters
+namespace LegacyAudio
 {
     // Original, bounded PCM + Sound/Play/Event objects for the verified Wwise 150
     // format. No extracted audio or native bank objects are copied into this bank.

@@ -4,18 +4,18 @@
     <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>dtmapi-author</AssemblyName>
     <RootNamespace>DTMAPI.AuthorSdk</RootNamespace>
-    <Version>0.7.5</Version>
+    <Version>$(DtmApiReleaseVersion)</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <IsPackable>false</IsPackable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Program.cs;GlobalUsings.cs;AssemblyInfo.cs;AuthorApplication.cs;CommandLine.cs;OptionalTools.cs;JsonSupport.cs;PathSafety.cs;OfficialLocalPaths.cs;AuthorStateInfrastructure.cs;SourceStateService.cs;AuthorFileTreeDigest.cs;AudioPrepareCommand.cs;SymbolInspector.cs" />
-    <Compile Include="../Shared/AuthorTreeDigest.cs" />
+    <Compile Include="Program.cs;GlobalUsings.cs;AssemblyInfo.cs;AuthorApplication.cs;CommandLine.cs;OptionalTools.cs;JsonSupport.cs;PathSafety.cs;OfficialLocalPaths.cs;AuthorStateInfrastructure.cs;AudioPrepareCommand.cs;SymbolInspector.cs" />
     <Compile Include="../Shared/PackageDocumentFacts.cs" Link="PackageDocumentFacts.cs" />
     <ProjectReference Include="../DTMAPI.Authoring.Contracts/DTMAPI.Authoring.Contracts.csproj" />
     <ProjectReference Include="../DTMAPI.AudioPreparation/DTMAPI.AudioPreparation.csproj" />
     <Content Include="../../docs/authors/*.md;../../sdk/THIRD-PARTY-NOTICES.md;../../sdk/Enter-DtmApiEnvironment.ps1" Exclude="../../docs/authors/CONTENT-PACKS.md" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../../docs/authors/AI-RULES.md" LogicalName="AI-RULES.md" />
     <Content Include="../../sdk/schemas/manifest.schema.json" Link="schemas/manifest.schema.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../sdk/examples/HelloDtm/*.cs;../../sdk/examples/HelloDtm/*.csproj;../../sdk/examples/HelloDtm/*.json" Link="examples/HelloDtm/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../sdk/examples/ConfigMenu/*.cs;../../sdk/examples/ConfigMenu/*.csproj;../../sdk/examples/ConfigMenu/*.json" Link="examples/ConfigMenu/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

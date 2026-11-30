@@ -32,6 +32,13 @@ namespace DTMAPI.GameBridge.DolocTown
             arrayResultPostfixBinding = null;
         }
 
+        // Hook 装上了、或者还没装上，各写一行日志；没装上的会重试，不重复写。
+        internal void LogInstall(string hook, bool installed, string target)
+        {
+            if (!installed)
+                runtime.RuntimeMonitor.LogOnce("hook-pending:" + hook, "未能安装补丁 " + hook + "（" + target + "），将重试。", DTMAPI.Abstractions.LogLevel.Warn);
+        }
+
         public bool TryPatchPrefix(string targetTypeName, string methodName, MethodInfo? prefix, int? parameterCount = null)
         {
             return TryPatch(targetTypeName, methodName, prefix: prefix, postfix: null, parameterCount: parameterCount);
@@ -89,7 +96,7 @@ namespace DTMAPI.GameBridge.DolocTown
             }
             catch (Exception ex)
             {
-                runtime.Diagnostics.RecordError("DTMAPI.GameBridge", $"Failed to patch array-result postfix {targetTypeName}.{methodName}.", ex.ToString());
+                runtime.Diagnostics.RecordErrorOnce("DTMAPI.GameBridge", $"安装数组返回值补丁失败：{targetTypeName}.{methodName}.", ex.ToString());
                 return false;
             }
         }
@@ -115,7 +122,7 @@ namespace DTMAPI.GameBridge.DolocTown
             }
             catch (Exception ex)
             {
-                runtime.Diagnostics.RecordError("DTMAPI.GameBridge", $"Failed to patch constructor {targetTypeName}.", ex.ToString());
+                runtime.Diagnostics.RecordErrorOnce("DTMAPI.GameBridge", $"安装构造函数补丁失败：{targetTypeName}.", ex.ToString());
                 return false;
             }
         }
@@ -142,16 +149,16 @@ namespace DTMAPI.GameBridge.DolocTown
                 .OrderBy(a => a.GetName().Name, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
 
-            lines.Add("Loaded assemblies visible to DTMAPI:");
+            lines.Add("已加载的程序集：");
             foreach (Assembly assembly in assemblies)
                 lines.Add("- " + DescribeAssembly(assembly));
 
-            lines.Add("Expected type lookup:");
+            lines.Add("查找游戏类型：");
             foreach (string expected in expectedTypeNames)
             {
                 string typeName = ExtractTypeName(expected);
                 Type? resolved = FindType(expected);
-                lines.Add("- " + typeName + " => " + (resolved == null ? "missing" : resolved.Assembly.GetName().Name + "::" + resolved.FullName));
+                lines.Add("- " + typeName + " => " + (resolved == null ? "未找到" : resolved.Assembly.GetName().Name + "::" + resolved.FullName));
             }
 
             string[] candidateNeedles = expectedTypeNames
@@ -175,9 +182,9 @@ namespace DTMAPI.GameBridge.DolocTown
                 }
             }
 
-            lines.Add("Candidate types:");
+            lines.Add("名称相近的类型：");
             if (candidates.Count == 0)
-                lines.Add("- none");
+                lines.Add("- 无");
             else
             {
                 foreach (string candidate in candidates.OrderBy(c => c, StringComparer.OrdinalIgnoreCase))
@@ -208,7 +215,7 @@ namespace DTMAPI.GameBridge.DolocTown
             }
             catch (Exception ex)
             {
-                runtime.Diagnostics.RecordError("DTMAPI.GameBridge", $"Failed to patch {targetTypeName}.{methodName}.", ex.ToString());
+                runtime.Diagnostics.RecordErrorOnce("DTMAPI.GameBridge", $"安装补丁失败：{targetTypeName}.{methodName}.", ex.ToString());
                 return false;
             }
         }

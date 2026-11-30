@@ -70,7 +70,7 @@ namespace DTMAPI.UnitTests
 
         private static void ConfirmationInvalidation()
         {
-            foreach (string change in new[] { "page", "slot", "close", "file", "owner", "reopen" })
+            foreach (string change in new[] { "page", "slot", "close", "file", "reopen" })
             {
                 var f = new Host(); f.Session.Open(); f.Session.TurnPage(1);
                 f.Session.Confirm(); Action old = f.Confirmation!;
@@ -93,7 +93,6 @@ namespace DTMAPI.UnitTests
                 case "slot": f.Session.SelectCell(1); break;
                 case "close": f.Session.Close(); break;
                 case "file": f.Revisions[f.Target]++; break;
-                case "owner": f.Owner = false; f.Session.Retire(); break;
                 case "reopen": f.Session.Close(); f.Session.Open(); break;
             }
         }
@@ -110,7 +109,7 @@ namespace DTMAPI.UnitTests
                 f.Deferred!(); f.Deferred!();
                 Check(f.Loads.Count == 1 && f.Loads[0] == index && !f.LastNew, "fixed load survives normal close #" + (index+1));
             }
-            foreach (string change in new[] { "file", "owner", "reopen" })
+            foreach (string change in new[] { "file", "reopen" })
             {
                 var f = new Host(); f.Session.Open(); f.Session.TurnPage(1); f.Session.Confirm(); f.Confirmation!();
                 Action old = f.Deferred!; Change(f, change); old();
@@ -178,7 +177,6 @@ namespace DTMAPI.UnitTests
         private sealed class Host : IMoreSavesPageHost
         {
             internal readonly MoreSavesPageSession Session;
-            internal bool Owner = true;
             internal readonly int[] Revisions = new int[60];
             internal readonly HashSet<int> Empty = new HashSet<int>();
             internal readonly HashSet<int> Unavailable = new HashSet<int>();
@@ -191,7 +189,7 @@ namespace DTMAPI.UnitTests
             internal MoreSavesOperationStatus CopyStatus = MoreSavesOperationStatus.Success, DeleteStatus = MoreSavesOperationStatus.Success;
             internal MoreSavesOperationResult? LastOperation;
             internal Action? Confirmation, Deferred;
-            internal Host() { Session = new MoreSavesPageSession(this, () => Owner); }
+            internal Host() { Session = new MoreSavesPageSession(this); }
             public MoreSavesArchive Read(int index) { Reads++; return new MoreSavesArchive(index, Unavailable.Contains(index) ? ArchiveAvailability.Unavailable : Empty.Contains(index) ? ArchiveAvailability.Empty : ArchiveAvailability.Ready, index+":"+Revisions[index]); }
             public bool Matches(MoreSavesArchive a) => a.Identity == a.Index+":"+Revisions[a.Index];
             public void Render(int page, MoreSavesArchive[] archives) { Labels = archives.Select(a=>a.Index+1).ToArray(); }

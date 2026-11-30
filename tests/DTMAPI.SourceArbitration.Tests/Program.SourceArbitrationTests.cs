@@ -19,7 +19,6 @@ using System.Threading;
 using DTMAPI.Abstractions;
 using DTMAPI.Core.Diagnostics;
 using DTMAPI.Core.Logging;
-using DTMAPI.Core.Manager;
 using DTMAPI.Core.Manifesting;
 using DTMAPI.Core.Runtime;
 using DTMAPI.Core.Services;
@@ -84,9 +83,9 @@ namespace DTMAPI.UnitTests
                     new FakeHost(gameDir),
                     new ConfigMenuRegistry());
                 runtime.UpdateNativeWorkshopSubscriptions(true, "one-off-official-source-matrix", string.Empty, subscriptions);
-                runtime.Start();
+                runtime.Start(string.Empty);
 
-                IReadOnlyList<DiscoveredMod> discovered = runtime.CreateSnapshot().DiscoveredMods;
+                IReadOnlyList<DiscoveredMod> discovered = runtime.DiscoveredMods;
                 DiscoveredMod localSelected = discovered.Single(mod => mod.Manifest.UniqueID == localWins.UniqueId);
                 Assert(localSelected.Source == "Local" && PathsEqualForTest(localSelected.RootPath, localWins.LocalRoot),
                     "Matrix: Local enabled plus Workshop disabled must select Local.");
@@ -95,35 +94,30 @@ namespace DTMAPI.UnitTests
                 Assert(workshopSelected.Source == "Workshop" && PathsEqualForTest(workshopSelected.RootPath, workshopWins.WorkshopRoot),
                     "Matrix: Local disabled plus Workshop enabled must select Workshop.");
 
-                Assert(!discovered.Any(mod => mod.Manifest.UniqueID == allDisabled.UniqueId) &&
+                Assert(discovered.Count(mod => mod.Manifest.UniqueID == allDisabled.UniqueId) == 1 &&
+                    !discovered.Single(mod => mod.Manifest.UniqueID == allDisabled.UniqueId).OfficialEnabled &&
                     !runtime.LoadedMods.Any(mod => mod.Manifest.UniqueID == allDisabled.UniqueId),
-                    "Matrix: two disabled official candidates must select and load neither copy.");
+                    "Matrix: two disabled official candidates keep one disabled copy in the list and load neither.");
 
                 DiscoveredMod prioritySelected = discovered.Single(mod => mod.Manifest.UniqueID == priorityWins.UniqueId);
                 Assert(prioritySelected.Source == "Local" && prioritySelected.OfficialPriority == 30,
                     "Matrix: multiple enabled candidates must use the unique greatest official priority, not Workshop source preference.");
 
-                Assert(!discovered.Any(mod => mod.Manifest.UniqueID == priorityTie.UniqueId) &&
-                    runtime.Diagnostics.GetWarnings().Any(warning =>
-                        warning.Details.Contains("Duplicate UniqueID " + priorityTie.UniqueId, StringComparison.Ordinal) &&
-                        warning.Details.Contains("enable only one copy", StringComparison.OrdinalIgnoreCase)),
-                    "Matrix: tied enabled official priorities must block the duplicate and provide one-copy guidance.");
-
-                Assert(!discovered.Any(mod => mod.Manifest.UniqueID == priorityMissing.UniqueId) &&
-                    runtime.Diagnostics.GetWarnings().Any(warning =>
-                        warning.Details.Contains("Duplicate UniqueID " + priorityMissing.UniqueId, StringComparison.Ordinal) &&
-                        warning.Details.Contains("priority/load order is unavailable", StringComparison.OrdinalIgnoreCase)),
-                    "Matrix: one missing official priority must block multiple enabled copies even when the other candidate has a numeric priority.");
+                foreach (var fixture in new[] { priorityTie, priorityMissing })
+                {
+                    DiscoveredMod selected = discovered.Single(mod => mod.Manifest.UniqueID == fixture.UniqueId);
+                    Assert(PathsEqualForTest(selected.RootPath, fixture.LocalRoot) &&
+                        runtime.LoadedMods.Count(mod => mod.Manifest.UniqueID == fixture.UniqueId) == 1,
+                        "When the official order is ambiguous, load exactly one copy using the stable official ID.");
+                }
 
                 DiscoveredMod staleSelected = discovered.Single(mod => mod.Manifest.UniqueID == staleWorkshop.UniqueId);
                 Assert(staleSelected.Source == "Local" && PathsEqualForTest(staleSelected.RootPath, staleWorkshop.LocalRoot),
                     "Matrix: a stale numeric Workshop directory outside the current subscription snapshot must not defeat Local.");
 
                 DiscoveredMod gameModsSelected = discovered.Single(mod => mod.Manifest.UniqueID == gameModsIgnored.UniqueId);
-                AuthorSourceSelectionDecision gameModsDecision = runtime.AuthorSourceSelectionDecisions.Single(row => row.UniqueId == gameModsIgnored.UniqueId);
                 Assert(gameModsSelected.Source == "Local" && PathsEqualForTest(gameModsSelected.RootPath, gameModsIgnored.LocalRoot) &&
-                    gameModsDecision.Candidates.Count == 1 &&
-                    !gameModsDecision.Candidates.Any(candidate => PathsEqualForTest(candidate.RootPath, gameModsIgnored.GameModsRoot)),
+                    !discovered.Any(candidate => PathsEqualForTest(candidate.RootPath, gameModsIgnored.GameModsRoot)),
                     "Matrix: a same-ID <game>/Mods tree must not enter player discovery or affect official Local selection.");
             }
             finally

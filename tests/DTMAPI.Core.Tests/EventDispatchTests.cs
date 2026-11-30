@@ -18,7 +18,6 @@ namespace DTMAPI.UnitTests
             DuplicateRemovalUsesStandardLastRegistrationSemantics();
             OwnerBoundUnsubscribeDoesNotRegisterNewWork();
             HandlerFailuresAreIsolatedAndRemainSubscribed();
-            ReleaseSettlementFreezesAllRecipientsOnce();
             SaveSavingReportsCallbackFailure();
         }
 
@@ -58,7 +57,7 @@ namespace DTMAPI.UnitTests
         private static void SaveSavingReportsCallbackFailure()
         {
             EventManager manager = CreateManager();
-            IEventsHelper events = manager.CreateProxy("Owner");
+            IEventsHelper events = manager.CreateOwnerBoundProxy("Owner", () => { });
             EventHandler<SaveSavingEventArgs> failing = (_, _) => throw new InvalidOperationException("save callback failed");
             events.Save.SaveSaving += failing;
             Assert(!manager.TryDispatchSaveSaving(12), "The native-save boundary must still see a Mod callback failure.");
@@ -73,35 +72,10 @@ namespace DTMAPI.UnitTests
             return new EventManager(diagnostics);
         }
 
-        private static void ReleaseSettlementFreezesAllRecipientsOnce()
-        {
-            EventManager manager = CreateManager();
-            IEventsHelper first = manager.CreateProxy("Owner.A");
-            IEventsHelper second = manager.CreateProxy("Owner.B");
-            var trace = new List<string>();
-            bool addLate = true;
-            first.Input.ButtonReleased += (_, _) =>
-            {
-                trace.Add("A");
-                if (addLate)
-                {
-                    addLate = false;
-                    second.Input.ButtonReleased += (_, _) => trace.Add("late");
-                }
-            };
-            second.Input.ButtonReleased += (_, _) => trace.Add("B");
-            manager.DispatchButtonReleasedToOwners(new[] { "Owner.A", "Owner.B", "owner.a" }, "F10");
-            Assert(string.Join(",", trace) == "A,B", "One release freezes every recipient once, excluding listeners added by an earlier owner and duplicate owners.");
-
-            trace.Clear();
-            manager.DispatchButtonReleasedToOwners(new[] { "Owner.B", "Owner.A" }, "F10");
-            Assert(string.Join(",", trace) == "B,late,A", "The next release sees the new membership while retaining recipient and registration order.");
-        }
-
         private static void CurrentDispatchIsFrozenAndNestedDispatchReadsLatestSnapshot()
         {
             EventManager manager = CreateManager();
-            IEventsHelper events = manager.CreateProxy("DTMAPI.Tests.Mutation");
+            IEventsHelper events = manager.CreateOwnerBoundProxy("DTMAPI.Tests.Mutation", () => { });
             var trace = new List<string>();
             int depth = 0;
             bool mutate = true;
@@ -134,7 +108,7 @@ namespace DTMAPI.UnitTests
         private static void DuplicateRemovalUsesStandardLastRegistrationSemantics()
         {
             EventManager manager = CreateManager();
-            IEventsHelper events = manager.CreateProxy("DTMAPI.Tests.Duplicate");
+            IEventsHelper events = manager.CreateOwnerBoundProxy("DTMAPI.Tests.Duplicate", () => { });
             int calls = 0;
             EventHandler<UpdateTickedEventArgs> handler = (_, _) => calls++;
             events.GameLoop.UpdateTicked += handler;
@@ -149,7 +123,7 @@ namespace DTMAPI.UnitTests
         private static void HandlerFailuresAreIsolatedAndRemainSubscribed()
         {
             EventManager manager = CreateManager();
-            IEventsHelper events = manager.CreateProxy("DTMAPI.Tests.EventFailure");
+            IEventsHelper events = manager.CreateOwnerBoundProxy("DTMAPI.Tests.EventFailure", () => { });
             int throwingCalls = 0;
             int stableCalls = 0;
             bool shouldThrow = true;

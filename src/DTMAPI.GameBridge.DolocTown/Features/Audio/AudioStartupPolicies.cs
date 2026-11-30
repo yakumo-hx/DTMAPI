@@ -47,10 +47,9 @@ namespace DTMAPI.GameBridge.DolocTown
                         appendBgmActive = false;
                         mergingBgm = false;
                         json = null;
-                        runtime.RuntimeMonitor.Log("BGM append unavailable; CD identity protection retained: " + ex.GetBaseException().Message, DTMAPI.Abstractions.LogLevel.Warn);
+                        runtime.RuntimeMonitor.Log("无法添加背景音乐：" + ex.GetBaseException().Message, DTMAPI.Abstractions.LogLevel.Warn);
                     }
                 }
-                runtime.RuntimeMonitor.Log("Audio startup policies active; CD identity protection=true; BGM append=" + appendBgmActive + ".");
             }
             catch { Dispose(); throw; }
         }

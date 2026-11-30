@@ -12,18 +12,15 @@ using DTMAPI.AudioContent;
 
 namespace DTMAPI.Modules.Audio
 {
-    // Audio-owned physical accounting. Main owns admission, pins and publishing;
+    // Main owns admission, pins and publishing;
     // exactly one worker owns its source handle and bounded output preparation.
     internal sealed class StreamingCache
     {
         private readonly Action<string> log;
         private readonly Dictionary<string, Entry> entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
-        private long unknownBytes;
         private Job? active;
         internal string Root { get; }
         internal string DecoderExecutable = AudioDecoder.DefaultExecutable;
-        internal long Bytes => unknownBytes + entries.Values.Sum(e => e.InFlight ? Measure(e) : e.Charge);
-        internal long OwnerBytes(string owner) => entries.Values.Where(e => SameOwner(e.Owner, owner)).Sum(e => e.InFlight ? Measure(e) : e.Charge);
         internal int Pins => entries.Values.Sum(e => e.Pins);
         internal int Workers => active?.Work == null ? 0 : 1;
         internal bool Busy => active != null;
@@ -37,7 +34,6 @@ namespace DTMAPI.Modules.Audio
         {
             internal string Owner = "", Key = "", Identity = "", Directory = "", Wem = "";
             internal uint MediaId;
-            internal long Charge;
             internal int Pins;
             internal bool Complete, InFlight;
             internal bool External;
@@ -98,13 +94,10 @@ namespace DTMAPI.Modules.Audio
                     }
                     if (!entry.External) entry.Wem = Path.Combine(Root, "Media", entry.MediaId.ToString(CultureInfo.InvariantCulture) + ".wem");
                     entry.Complete = ValidComplete(entry);
-                    entry.Charge = Measure(entry); entries.Add(key, entry);
+                    entries.Add(key, entry);
                 }
-                catch (Exception ex) { log("CacheRecordRetained path=" + directory + "; reason=" + ex.Message); }
+                catch (Exception ex) { log("缓存记录未清理：" + Path.GetFileName(directory) + "，原因：" + ex.Message); }
             }
-            long physical = Files(Root).Sum(p => new FileInfo(p).Length);
-            unknownBytes = Math.Max(0, physical - entries.Values.Sum(e => e.Charge));
-            log("StreamingCache directory=" + Root + "; bytes=" + Bytes);
         }
         private static byte[] ReadRecord(string path)
         { if (new FileInfo(path).Length > 16384) throw new InvalidDataException("AudioCacheRecordSize"); return File.ReadAllBytes(path); }
@@ -119,12 +112,9 @@ namespace DTMAPI.Modules.Audio
             foreach (string directory in Directory.GetDirectories(root, "*", SearchOption.AllDirectories)) Safe(directory);
             var files = Directory.GetFiles(root, "*", SearchOption.AllDirectories); foreach (string file in files) Safe(file); return files;
         }
-        private static long Size(string path) { if (path.Length == 0) return 0; Safe(path); return File.Exists(path) ? new FileInfo(path).Length : 0; }
         private static bool Exists(string path, long bytes) { Safe(path); return File.Exists(path) && new FileInfo(path).Length == bytes; }
         private static bool ValidComplete(Entry e) => Exists(e.Marker, 1) && (e.External ? e.Files.All(f => Exists(f.Key, f.Value)) :
             e.Info != null && e.Info.Bytes > 0 && e.Info.Channels >= 1 && e.Info.Channels <= 2 && e.Info.Rate >= 8000 && e.Info.Rate <= 48000 && Exists(e.Wem, e.Info.WemBytes));
-        private static long Measure(Entry e) => Files(e.Directory).Sum(p => new FileInfo(p).Length) + (e.External ?
-            e.Files.Keys.Where(p => !p.StartsWith(e.Directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).Sum(p => Size(p) + Size(p + ".part")) : Size(e.Wem) + Size(e.Wem + ".part"));
         private byte[] Record(Entry e, StreamingPcmInfo? info)
         {
             using (var s = new MemoryStream())
@@ -158,24 +148,19 @@ namespace DTMAPI.Modules.Audio
             if (bankBytes > memoryAvailable) throw new InvalidDataException("AudioMemoryBudget: resident Bank exceeds available audio memory.");
             bool writeBank = bankBytes < 0 || !Exists(bankPath, bankBytes), writeMedia = !entry.Complete;
             if ((writeMedia || writeBank && File.Exists(bankPath)) && entry.Pins != 0) throw new IOException("AudioCachePinnedGeneration");
-            // Retry only this entry's unfinished files; deletion failure retains
-            // its physical charge. Active or old-generation pins are never deleted.
+            // Retry only this entry's unfinished files.
+            // Active or old-generation pins are never deleted.
             if (entry.Pins == 0 && existing)
             {
-                try
-                {
-                    foreach (string path in Files(entry.Directory).Where(p => p.EndsWith(".part", StringComparison.Ordinal))) File.Delete(path);
-                    Safe(entry.Wem + ".part"); File.Delete(entry.Wem + ".part");
-                    if (writeMedia) { File.Delete(entry.Wem); File.Delete(entry.Marker); }
-                    if (writeBank) File.Delete(bankPath);
-                }
-                finally { entry.Charge = Measure(entry); }
+                foreach (string path in Files(entry.Directory).Where(p => p.EndsWith(".part", StringComparison.Ordinal))) File.Delete(path);
+                Safe(entry.Wem + ".part"); File.Delete(entry.Wem + ".part");
+                if (writeMedia) { File.Delete(entry.Wem); File.Delete(entry.Marker); }
+                if (writeBank) File.Delete(bankPath);
             }
             byte[] record = Record(entry, entry.Info);
-            long needed = (writeMedia ? checked(metadata.Length + 8 + record.Length + 1) : 0) + (writeBank ? bank.Length : 0);
             if (record.Length > 16384) throw new IOException("AudioCacheRecordSize");
             if (!existing) entries.Add(key, entry);
-            entry.Charge = checked(entry.Charge + needed); entry.InFlight = true;
+            entry.InFlight = true;
             PackageResourceReadLease? input = null;
             var job = new Job { Entry = entry, Source = source, Metadata = metadata, BankPath = bankPath, WriteMedia = writeMedia, WriteBank = writeBank,
                 Hit = !writeMedia, Pin = new Pin(entry), ResidentBytes = Math.Max(0, bankBytes) };
@@ -215,12 +200,11 @@ namespace DTMAPI.Modules.Audio
                     });
                 }
                 active = job;
-                log("StreamPrepare owner=" + owner + "; key=" + key + "; cache=" + (job.Hit ? "Hot" : "Cold") + "; charged=" + entry.Charge + "; pin=" + entry.Pins);
                 return job;
             }
             catch
             {
-                input?.Dispose(); entry.InFlight = false; entry.Charge = Measure(entry); job.Pin.Dispose(); job.Cancel.Dispose(); throw;
+                input?.Dispose(); entry.InFlight = false; job.Pin.Dispose(); job.Cancel.Dispose(); throw;
             }
         }
         private static void VerifyDeclaredHash(Stream input, string expected, string resource, CancellationToken cancel)
@@ -276,7 +260,6 @@ namespace DTMAPI.Modules.Audio
                 foreach (string path in old.Files.Keys.SelectMany(p => new[] { p, p + ".part" }).Concat(new[] { old.Marker, old.Record })) { Safe(path); File.Delete(path); }
                 if (Directory.Exists(old.Directory) && !Directory.EnumerateFileSystemEntries(old.Directory).Any()) Directory.Delete(old.Directory);
                 entries.Remove(old.Key);
-                log("BankCacheGenerationReplaced owner=" + owner + "; bank=" + Path.GetFileName(metadata.Key));
             }
             for (int i = 0; i < paths.Length; i++) entry.Files[paths[i]] = inputs[i].Item2.Length;
             bool hit = ValidComplete(entry);
@@ -332,7 +315,6 @@ namespace DTMAPI.Modules.Audio
                     File.WriteAllBytes(job.Entry.Marker, new byte[] { 1 });
                     job.Entry.Complete = ValidComplete(job.Entry);
                     if (!job.Entry.Complete) throw new IOException("AudioPreparedCompletionMissing");
-                    log("BankPrepared owner=" + job.Entry.Owner + "; cache=" + (job.Hit ? "Hot" : "Cold"));
                     return;
                 }
                 if (job.WriteMedia)
@@ -345,17 +327,16 @@ namespace DTMAPI.Modules.Audio
                 if (job.WriteBank) File.Move(job.BankPath + ".part", job.BankPath);
                 job.Entry.Complete = ValidComplete(job.Entry);
                 if (!job.Entry.Complete) throw new IOException("AudioPreparedCompletionMissing");
-                log("StreamPrepared owner=" + job.Entry.Owner + "; key=" + job.Entry.Key + "; cache=" + (job.Hit ? "Hot" : "Cold") + "; wemBytes=" + info.WemBytes);
             }
             catch
             {
                 foreach (string path in (job.Entry.External ? job.Publish.Select(p => p + ".part") : new[] { job.Entry.Wem + ".part", job.BankPath + ".part" }))
-                    try { Safe(path); File.Delete(path); } catch (Exception ex) { log("CachePartRetained path=" + path + "; reason=" + ex.Message); }
+                    try { Safe(path); File.Delete(path); } catch (Exception ex) { log("临时缓存未清理：" + Path.GetFileName(path) + "，原因：" + ex.Message); }
                 throw;
             }
             finally
             {
-                job.Finished = true; job.Entry.InFlight = false; job.Entry.Charge = Measure(job.Entry); active = null; job.Cancel.Dispose();
+                job.Finished = true; job.Entry.InFlight = false; active = null; job.Cancel.Dispose();
             }
         }
     }

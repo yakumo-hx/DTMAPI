@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework><AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <DtmApiNativeReferences Condition="'$(DtmApiNativeReferences)' == ''">$(MSBuildThisFileDirectory)../../.tools/runtime-native/references</DtmApiNativeReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../DTMAPI.BepInExBootstrap/DTMAPI.BepInExBootstrap.csproj" Private="false" />
+    <ProjectReference Include="../DTMAPI.Abstractions/DTMAPI.Abstractions.csproj" Private="false" />
+    <ProjectReference Include="../DTMAPI.Core/DTMAPI.Core.csproj" Private="false" />
+    <ProjectReference Include="../DTMAPI.GameBridge.DolocTown/DTMAPI.GameBridge.DolocTown.csproj" Private="false" />
+    <ProjectReference Include="../DTMAPI.ModConfigMenu/DTMAPI.ModConfigMenu.csproj" Private="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="$(DtmApiNativeReferences)/Assembly-CSharp.dll" Private="false" />
+    <Reference Include="$(DtmApiNativeReferences)/Assembly-CSharp-firstpass.dll" Private="false" />
+    <Reference Include="$(DtmApiNativeReferences)/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(DtmApiNativeReferences)/UnityEngine.UIModule.dll" Private="false" />
+    <Reference Include="$(DtmApiNativeReferences)/UnityEngine.UI.dll" Private="false" />
+    <Reference Include="$(DtmApiNativeReferences)/UnityEngine.TextRenderingModule.dll" Private="false" />
+    <Reference Include="$(DtmApiNativeReferences)/UnityEngine.ImageConversionModule.dll" Private="false" />
+    <Reference Include="$(DtmApiNativeReferences)/UnityEngine.IMGUIModule.dll" Private="false" />
+  </ItemGroup>
+</Project>

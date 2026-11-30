@@ -1,76 +1,82 @@
 using System;
+using DolocTown;
+using DolocTown.GameData;
+using DolocTown.UI;
+using DTMAPI.Abstractions;
 
 namespace DTMAPI.ChestLocatorEnhancer
 {
     public static class ChestLocatorEnhancerCallbacks
     {
-        private static ChestLocatorEnhancerNativeRuntime? runtime;
+        internal static ChestLocatorUiRefresh Ui = null!;
+        internal static IMonitor Monitor = null!;
+        private static void Report(string callback, Exception error) =>
+            Monitor.LogOnce(callback, callback + " 回调失败：" + error, LogLevel.Error);
 
-        internal static void Attach(
-            ChestLocatorEnhancerNativeRuntime owner) =>
-            runtime = owner;
-
-        internal static void Detach(
-            ChestLocatorEnhancerNativeRuntime owner)
+        public static void ExtendInventories(ArchiveDataHandle __instance, bool __2, ref LinearInventory[] __result)
         {
-            if (ReferenceEquals(runtime, owner))
-                runtime = null;
+            try { __result = ChestLocatorInventoryTraversal.Shared.Append(__instance, __2 && DolocAPI.userSettings.autoUseBox, __result); }
+            catch (Exception ex) { Report(nameof(ExtendInventories), ex); }
         }
-
-        public static void EquipmentInventoriesPostfix(object __0, object __result)
+        public static void EquipmentInventoriesPostfix(Equipment __0, LinearInventory[] __result)
         {
-            if (__result is Array inventories) runtime?.UiRefresh.RememberEquipmentQuery(__0, inventories);
+            try { Ui.RememberEquipmentQuery(__0, __result); }
+            catch (Exception ex) { Report(nameof(EquipmentInventoriesPostfix), ex); }
         }
-        public static void RecipeStartupPostfix(object __instance, object[] __args, bool __result) =>
-            runtime?.UiRefresh.RecipeStarted(__instance, __args, __result);
-        public static void EquipmentStartupPostfix(object __instance, object? __1, bool __result) =>
-            runtime?.UiRefresh.EquipmentStarted(__instance, __1 as Array, __result);
-        public static void BuildingStartupPostfix(object __instance) => runtime?.UiRefresh.BuildingStarted(__instance);
-        public static bool UiUpdatePrefix(object __instance) => runtime?.UiRefresh.Tick(__instance) ?? true;
-        public static void UiExitPostfix(object __instance) => runtime?.UiRefresh.Forget(__instance);
-        public static bool CraftActionPrefix(object __instance) => runtime?.UiRefresh.BeforeAction(__instance) ?? true;
-        public static void QuantityScopePrefix(object __instance, out object? __state) =>
-            __state = runtime?.UiRefresh.BeginQuantityAction(__instance);
-        public static bool QuantityActionPrefix(object __instance, out object? __state)
+        public static void RecipeStartupPostfix(RecipePanelUiState __instance, object[] __args, bool __result)
         {
-            __state = runtime?.UiRefresh.BeginQuantityAction(__instance);
-            return runtime?.UiRefresh.BeforeAction(__instance) ?? true;
+            try { Ui.RecipeStarted(__instance, __args, __result); }
+            catch (Exception ex) { Report(nameof(RecipeStartupPostfix), ex); }
         }
-        public static Exception? QuantityScopeFinalizer(Exception? __exception, object? __state)
+        public static void EquipmentStartupPostfix(EquipmentPanelUiState __instance, LinearInventory[]? __1, bool __result)
         {
-            runtime?.UiRefresh.EndQuantityAction(__state);
-            return __exception;
+            try { Ui.EquipmentStarted(__instance, __1, __result); }
+            catch (Exception ex) { Report(nameof(EquipmentStartupPostfix), ex); }
         }
-        public static bool RecipeConfirmPrefix(object __instance, int __0) => runtime?.UiRefresh.BeforeConsume(__instance, null, __0) ?? true;
-        public static bool CraftConsumePrefix(object __instance, object __0, int __1) => runtime?.UiRefresh.BeforeConsume(__instance, __0, __1) ?? true;
-        public static Exception? CraftConsumeFinalizer(object __instance, Exception? __exception)
+        public static void BuildingStartupPostfix(BuildingPanelUiState __instance)
         {
-            if (__exception != null) runtime?.UiRefresh.ConsumeFailed(__instance);
-            return __exception;
+            try { Ui.BuildingStarted(__instance); }
+            catch (Exception ex) { Report(nameof(BuildingStartupPostfix), ex); }
         }
-        public static void QuantityDataPostfix(object __instance, object __1, object __2, object? __3)
+        public static bool UiUpdatePrefix(object __instance)
         {
-            if (__2 is Array inventories) runtime?.UiRefresh.QuantityCreated(__instance, __1, inventories, __3);
+            try { return Ui.Tick(__instance); }
+            catch (Exception ex) { Report(nameof(UiUpdatePrefix), ex); return ReferenceEquals(DolocAPI.userInput.CurrentState, __instance); }
         }
-        public static void QuantityStartupPostfix(object __instance, object __0, bool __result) => runtime?.UiRefresh.QuantityStarted(__instance, __0, __result);
-        public static bool QuantityConfirmPrefix(object __instance, int __0) => runtime?.UiRefresh.BeforeQuantityConfirm(__instance, __0) ?? true;
-
-        public static void ArchiveDataHandleGetAvailableInventoriesPostfix<
-            TInventory>(
-            object __instance,
-            bool __2,
-            ref TInventory[] __result)
+        public static void UiExitPostfix(object __instance)
+            => Ui.Forget(__instance);
+        public static void CraftActionPrefix(object __instance)
         {
-            ChestLocatorEnhancerNativeRuntime? current = runtime;
-            if (current == null || __result == null)
-                return;
-
-            Array next = current.ExtendAvailableInventories(
-                __instance,
-                __2,
-                __result);
-            if (next is TInventory[] typed)
-                __result = typed;
+            try { Ui.BeforeAction(__instance); }
+            catch (Exception ex) { Report(nameof(CraftActionPrefix), ex); }
         }
+        public static void QuantityScopePrefix(object __instance, out object? __state)
+            => __state = Ui.BeginQuantityAction(__instance);
+        public static void QuantityActionPrefix(object __instance, out object? __state)
+        {
+            __state = null;
+            try { __state = Ui.BeginQuantityAction(__instance); Ui.BeforeAction(__instance); }
+            catch (Exception ex) { Report(nameof(QuantityActionPrefix), ex); }
+        }
+        public static bool RecipeConfirmPrefix(object __instance, int __0)
+        {
+            try { return Ui.BeforeConsume(__instance, null, __0); }
+            catch (Exception ex) { Report(nameof(RecipeConfirmPrefix), ex); return true; }
+        }
+        public static bool CraftConsumePrefix(object __instance, IRecipe __0, int __1)
+        {
+            try { return Ui.BeforeConsume(__instance, __0, __1); }
+            catch (Exception ex) { Report(nameof(CraftConsumePrefix), ex); return true; }
+        }
+        public static void QuantityDataPostfix(CraftQuantityData __instance, IRecipe __1, IRecipeGroup? __3)
+            => Ui.QuantityCreated(__instance, __1, __3);
+        public static void QuantityStartupPostfix(object __instance, object __0, bool __result)
+            => Ui.QuantityStarted(__instance, __0, __result);
+        public static bool QuantityConfirmPrefix(object __instance, int __0)
+        {
+            try { return Ui.BeforeQuantityConfirm(__instance, __0); }
+            catch (Exception ex) { Report(nameof(QuantityConfirmPrefix), ex); return ReferenceEquals(DolocAPI.userInput.CurrentState, __instance); }
+        }
+        public static void QuantityScopeFinalizer(object? __state) => Ui.EndQuantityAction(__state);
     }
 }

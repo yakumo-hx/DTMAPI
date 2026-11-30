@@ -9,10 +9,7 @@ namespace DTMAPI.Core.Reflection
 
     internal static class ReflectionMetadata
     {
-        internal const int Capacity = 512;
         private static readonly Dictionary<Key, MemberInfo> Cache = new Dictionary<Key, MemberInfo>();
-        private static readonly Queue<Key> Order = new Queue<Key>();
-        internal static int Count => Cache.Count;
 
         internal static MemberInfo? Find(Type type, string name, bool isStatic, ReflectionMemberKind kind, Type[] parameters)
         {
@@ -30,9 +27,7 @@ namespace DTMAPI.Core.Reflection
             MemberInfo? found = Resolve(key);
             // Types are immutable once created. Do not cache Missing or perform string-based assembly scans.
             if (found == null) return null;
-            if (Cache.Count == Capacity) Cache.Remove(Order.Dequeue());
             Cache.Add(key, found);
-            Order.Enqueue(key);
             return found;
         }
 

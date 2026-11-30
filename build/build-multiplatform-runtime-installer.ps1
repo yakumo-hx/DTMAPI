@@ -1,29 +1,24 @@
-[CmdletBinding()]
-param([Parameter(Mandatory = $true)] [string] $OutputRoot)
-
-Set-StrictMode -Version 2.0
+param(
+    [Parameter(Mandatory)][string] $PackageRoot,
+    [string] $Configuration = 'Release'
+)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/windows-installer/common.ps1"
-. "$PSScriptRoot/windows-installer/release-common.ps1"
-. "$PSScriptRoot/multiplatform-package-common.ps1"
 $repo = Get-RepoRoot
 $dotnet = Get-DotNetExe -RepoRoot $repo
-$project = 'src/DTMAPI.MultiPlatformInstaller/DTMAPI.MultiPlatformInstaller.csproj'
-$output = [IO.Path]::GetFullPath($OutputRoot)
-if (Test-Path -LiteralPath $output) { throw 'Installer build requires a new independent output directory.' }
-$commit = Invoke-DtmApiGitValue -RepoRoot $repo -Arguments @('rev-parse','HEAD')
-[xml]$projectXml = Get-Content -LiteralPath (Join-Path $repo $project) -Raw
-$version = [string]$projectXml.Project.PropertyGroup.InformationalVersion
-if ($version -cne '0.2.0-experimental') { throw 'Unexpected installer version.' }
-$hosts = @()
+Import-DtmApiRuntimePackageFiles
+$project = Join-Path $repo 'src/DTMAPI.MultiPlatformInstaller/DTMAPI.MultiPlatformInstaller.csproj'
 foreach ($rid in @('win-x64','linux-x64')) {
-    $destination = Join-Path $output $rid
-    & $dotnet publish (Join-Path $repo $project) -c Release -r $rid --self-contained true -o $destination "-p:InformationalVersion=$version+$commit"
+    $output = Join-Path $repo "src/DTMAPI.MultiPlatformInstaller/bin/$Configuration/net8.0/$rid/publish"
+    & $dotnet publish $project -c $Configuration -r $rid --self-contained true -o $output
     if ($LASTEXITCODE -ne 0) { throw "Installer publish failed: $rid" }
-    $name = if ($rid -eq 'win-x64') { 'DTMAPI-MultiPlatform-Installer.exe' } else { 'DTMAPI-MultiPlatform-Installer' }
-    $file = Join-Path $destination $name
-    $hosts += [ordered]@{ Rid = $rid; RelativePath = "$rid/$name"; Length = (Get-Item -LiteralPath $file).Length; Sha256 = Get-DtmApiMultiPlatformFileSha256 -Path $file }
+    if ($rid -eq 'win-x64') {
+        $source = Join-Path $output 'DTMAPI-Installer.exe'
+        $target = Join-Path $PackageRoot ([DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::WindowsHost)
+    } else {
+        $source = Join-Path $output 'DTMAPI-Installer'
+        $target = Join-Path $PackageRoot ([DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::LinuxHost)
+    }
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
+    Copy-Item -LiteralPath $source -Destination $target -Force
 }
-$receipt = [ordered]@{ SchemaVersion = 1; Kind = 'CommittedInstallerBuild'; Commit = $commit; InstallerVersion = $version; Hosts = $hosts }
-Write-DtmApiMultiPlatformJsonNoBom -Path (Join-Path $output 'installer-build.json') -Value $receipt
-[pscustomobject]$receipt

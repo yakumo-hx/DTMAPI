@@ -1,6 +1,5 @@
 {
   "mod.name": "DTMAPI 强力农用喷枪",
-  "mod.loaded": "DTMAPI 强力农用喷枪已加载。",
   "config.range.name": "范围",
-  "config.range.tooltip": "正方形边长，7～15格，默认7格。沿原生偏移和朝向；保存新的范围会取消当前批次。"
+  "config.range.tooltip": "正方形边长，7～15格，默认7格。7格时方框大致以角色为中心，加大后向面朝的一侧延伸。保存新的范围后，尚未落地的这次喷洒会取消。"
 }

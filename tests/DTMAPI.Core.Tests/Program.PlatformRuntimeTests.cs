@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using DTMAPI.Abstractions;
 using DTMAPI.Core.Runtime;
+using DTMAPI.Core.Diagnostics;
 using DTMAPI.Core.Services;
 
 namespace DTMAPI.UnitTests
@@ -16,7 +17,7 @@ namespace DTMAPI.UnitTests
             var fixture = new PlatformFixture();
             var runtime = fixture.Runtime;
             var context = fixture.Service<IDtmRuntimeContext>("A");
-            var scheduler = fixture.Service<IDtmScheduler>("A");
+            var scheduler = fixture.Runtime.GetScheduler("A");
             runtime.ReturnToTitle(true);
             Assert(scheduler.Post(() => throw new Exception(), DtmWorkScope.CurrentWorld).Status == DtmWorkStatus.Rejected, "Title cannot capture a world scope.");
             long failed = runtime.BeginSaveAttempt();
@@ -50,18 +51,18 @@ namespace DTMAPI.UnitTests
             Assert(!background.IsMainThread && ReferenceEquals(background.Snapshot, context.Snapshot), "Background snapshot reads must avoid native/thread-dependent data.");
         }
 
-        private static void PlatformSchedulerHonorsCutoffTickFairnessCapacityAndBudget()
+        private static void PlatformSchedulerHonorsTickOrderFairnessAndDelay()
         {
             var idle = new PlatformFixture();
-            idle.Service<IDtmScheduler>("idle-owner");
+            idle.Runtime.GetScheduler("idle-owner");
             for (ulong tick = 1; tick <= 1024; tick++) { idle.Runtime.BeginTick(tick); idle.Runtime.Drain(); }
             long beforeIdle = GC.GetAllocatedBytesForCurrentThread();
             for (ulong tick = 1025; tick <= 11024; tick++) { idle.Runtime.BeginTick(tick); idle.Runtime.Drain(); }
             Assert(GC.GetAllocatedBytesForCurrentThread() == beforeIdle,
                 "An activated but idle scheduler owner must not allocate across 10k frames.");
             var f = new PlatformFixture();
-            var a = f.Service<IDtmScheduler>("A");
-            var b = f.Service<IDtmScheduler>("B");
+            var a = f.Runtime.GetScheduler("A");
+            var b = f.Runtime.GetScheduler("B");
             var order = new List<string>();
             f.Runtime.BeginTick(1);
             a.NextTick(() => order.Add("next"));
@@ -70,57 +71,49 @@ namespace DTMAPI.UnitTests
             Assert(order.SequenceEqual(new[] { "post" }), "NextTick and callback submissions cannot run in the same drain, including reentrant/duplicate drains.");
             f.Runtime.BeginTick(2); f.Runtime.Drain();
             Assert(order.SequenceEqual(new[] { "post", "next", "nested" }), "Next tick must release eligible work in same-owner FIFO order.");
-            f.Runtime.OwnerCapacity = 3; f.Runtime.GlobalCapacity = 4; f.Runtime.FrameStartLimit = 2;
             var delayed = a.Delay(() => order.Add("delayed"), TimeSpan.FromMilliseconds(100));
             a.Post(() => order.Add("a1")); a.Post(() => order.Add("a2"));
-            Assert(a.Post(() => { }).Completion.Result.ErrorCode == "queue-full", "Delayed items count toward owner capacity.");
             b.Post(() => order.Add("b1"));
-            Assert(b.Post(() => { }).Completion.Result.ErrorCode == "queue-full", "Global capacity cannot silently overwrite work.");
             f.Runtime.BeginTick(3); f.Runtime.Drain();
-            Assert(order.Skip(3).SequenceEqual(new[] { "b1", "a1" }), "Persistent round-robin fairness must admit B despite A flood and A's future delay.");
+            Assert(order.Skip(3).SequenceEqual(new[] { "b1", "a1", "a2" }), "Persistent round-robin fairness must admit B despite A flood and A's future delay.");
             f.Runtime.BeginTick(4); f.Runtime.Drain();
             Assert(order.Last() == "a2" && delayed.Status == DtmWorkStatus.Queued, "Future delay must not block ready same-owner work.");
             var expired = b.Delay(() => throw new Exception(), TimeSpan.FromDays(1), queueTimeout: TimeSpan.FromMilliseconds(10));
             f.Now = 100; f.Runtime.BeginTick(5); f.Runtime.Drain();
             Assert(delayed.Status == DtmWorkStatus.Succeeded && expired.Status == DtmWorkStatus.Expired, "Monotonic deadline and delay are independent.");
-            a.Post(() => { order.Add("slow"); f.Now += 3; }); a.Post(() => order.Add("later"));
-            f.Runtime.BeginTick(6); f.Runtime.Drain();
-            Assert(order.Last() == "slow" && f.Runtime.PendingWorkCount == 1, "Elapsed budget prevents another start, never interrupts running work.");
-            f.Runtime.BeginTick(7); f.Runtime.Drain();
-            Assert(order.Last() == "later" && f.Runtime.PendingWorkCount == 0, "Budget-deferred work remains queued.");
         }
 
-        private static void PlatformSchedulerCancelsRacesAndCompletesAsynchronously()
+        private static void PlatformSchedulerUsesMainThreadAndCompletesAsynchronously()
         {
             var f = new PlatformFixture();
-            var scheduler = f.Service<IDtmScheduler>("A");
+            var scheduler = f.Runtime.GetScheduler("A");
             using var cancelled = new CancellationTokenSource();
             var pending = scheduler.Delay(() => throw new Exception(), TimeSpan.FromDays(1), cancellationToken: cancelled.Token);
-            Task.Run(() => cancelled.Cancel()).GetAwaiter().GetResult();
-            Assert(pending.Status == DtmWorkStatus.Cancelled && !pending.TryCancel() && f.Runtime.PendingWorkCount == 0, "Background cancellation must have one terminal result and remove delayed work.");
-            using var began = new ManualResetEventSlim();
-            using var raced = new ManualResetEventSlim();
+            cancelled.Cancel();
+            f.Runtime.BeginTick(0);
+            f.Runtime.Drain();
+            Assert(pending.Status == DtmWorkStatus.Cancelled && !pending.TryCancel() && f.Runtime.PendingWorkCount == 0,
+                "The main thread drops cancelled delayed work before execution.");
+            bool rejected = Task.Run(() =>
+            {
+                try { scheduler.Post(() => { }); return false; }
+                catch (InvalidOperationException) { return true; }
+            }).GetAwaiter().GetResult();
+            Assert(rejected && f.Runtime.PendingWorkCount == 0, "Worker submissions cannot enter the queue.");
             bool couldCancel = true;
             IDtmScheduledWork? running = null;
-            running = scheduler.Post(() => { began.Set(); Assert(raced.Wait(2000), "Cancellation worker did not respond."); });
-            var competitor = Task.Run(() => { Assert(began.Wait(2000), "Work did not begin."); couldCancel = running.TryCancel(); raced.Set(); });
+            running = scheduler.Post(() => couldCancel = running!.TryCancel());
             int completionThread = 0;
             var continuation = running.Completion.ContinueWith(_ => completionThread = Thread.CurrentThread.ManagedThreadId, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            f.Runtime.BeginTick(1); f.Runtime.Drain(); competitor.GetAwaiter().GetResult(); continuation.GetAwaiter().GetResult();
+            f.Runtime.BeginTick(1); f.Runtime.Drain(); continuation.GetAwaiter().GetResult();
             Assert(!couldCancel && running.Status == DtmWorkStatus.Succeeded && completionThread != f.MainThread, "Running work cannot be cancelled and completion continuations cannot inline on its Runtime callback.");
-            var failed = scheduler.Post(() => throw new InvalidOperationException(new string('x', 2000)));
+            Action fail = () => throw new InvalidOperationException(new string('x', 2000));
+            var failed = scheduler.Post(fail);
+            scheduler.Post(fail);
             int good = 0;
-            var success = f.Service<IDtmScheduler>("B").Post(() => good++);
+            var success = f.Runtime.GetScheduler("B").Post(() => good++);
             f.Runtime.BeginTick(2); f.Runtime.Drain();
-            Assert(failed.Status == DtmWorkStatus.Failed && failed.Completion.Result.Message.Length <= 512 && success.Status == DtmWorkStatus.Succeeded && good == 1 && f.Errors == 1, "A failed owner callback produces bounded diagnostics and cannot block another owner.");
-            for (int index = 0; index < 30; index++)
-            {
-                using var token = new CancellationTokenSource();
-                var item = scheduler.Post(() => { }, cancellationToken: token.Token);
-                var race = Task.Run(() => token.Cancel());
-                f.Runtime.BeginTick((ulong)index + 3); f.Runtime.Drain(); race.GetAwaiter().GetResult();
-                Assert(item.Completion.IsCompletedSuccessfully && (item.Status == DtmWorkStatus.Cancelled || item.Status == DtmWorkStatus.Succeeded), "Cancel/start race must finish exactly once without deadlock.");
-            }
+            Assert(failed.Status == DtmWorkStatus.Failed && failed.Completion.Result.Message.Contains(new string('x', 2000)) && success.Status == DtmWorkStatus.Succeeded && good == 1 && f.Diagnostics.GetErrors().Count == 1, "A failed owner callback produces complete diagnostics and cannot block another owner.");
         }
 
         private static void PlatformResourcesCloseInReverseOrderAndRetryFailures()
@@ -128,7 +121,7 @@ namespace DTMAPI.UnitTests
             OwnedCleanupAuthorExampleUsesActualPlatformResources();
             var f = new PlatformFixture();
             var resources = f.Service<IDtmOwnedResources>("A");
-            var scheduler = f.Service<IDtmScheduler>("A");
+            var scheduler = f.Runtime.GetScheduler("A");
             var context = f.Service<IDtmRuntimeContext>("A");
             var order = new List<int>();
             int attempts = 0;
@@ -137,20 +130,18 @@ namespace DTMAPI.UnitTests
             var detached = resources.Register(new PlatformDispose(() => throw new Exception("unregistered must not dispose")));
             Assert(detached.Unregister(), "Unregister releases ownership without disposal.");
             var queued = resources.Register(new PlatformDispose(() => { Assert(Thread.CurrentThread.ManagedThreadId == f.MainThread, "Disposal must run on Runtime thread."); order.Add(3); }));
-            var disposal = Task.Run(() => scheduler.Post(queued.Dispose)).GetAwaiter().GetResult();
+            var disposal = scheduler.Post(queued.Dispose);
             Assert(disposal.Status == DtmWorkStatus.Queued && queued.Status == DtmResourceStatus.Registered && order.Count == 0,
                 "Background callers submit disposal through the scheduler without touching the resource.");
             f.Runtime.BeginTick(1); f.Runtime.Drain();
             Assert(order.SequenceEqual(new[] { 3 }) && queued.Status == DtmResourceStatus.Disposed && disposal.Status == DtmWorkStatus.Succeeded,
                 "Scheduled disposal runs on the runtime thread.");
-            var closure = f.Runtime.RemoveOwner("a", ModOwnerCleanupReason.EntryFailed);
-            Assert(order.SequenceEqual(new[] { 3, 2, 1 }) && closure.RemainingResources == 1 && closure.FailureCount == 1, "Owner closes resources in reverse order and isolates disposal failure.");
+            f.Runtime.RemoveOwner("a");
+            Assert(order.SequenceEqual(new[] { 3, 2, 1 }) && failed.Status == DtmResourceStatus.Failed, "Owner closes resources in reverse order and isolates disposal failure.");
             AssertThrows(() => context.Snapshot.ToString(), "Held context cannot revive a closed owner.");
             Assert(scheduler.Post(() => { }).Status == DtmWorkStatus.Rejected, "Held scheduler rejects after close.");
             AssertThrows(() => resources.Register(new PlatformDispose(() => { })), "Closed resources cannot accept registration.");
-            var retry = f.Runtime.RemoveOwner("A", ModOwnerCleanupReason.EntryFailed);
-            Assert(retry.RemainingResources == 0 && attempts == 2 && failed.Status == DtmResourceStatus.Disposed, "Only failed resources retry; successful releases never repeat.");
-            var newOwner = f.Service<IDtmScheduler>("A");
+            var newOwner = f.Runtime.GetScheduler("A");
             Assert(!ReferenceEquals(newOwner, scheduler) && scheduler.Post(() => { }).Status == DtmWorkStatus.Rejected, "A new activation cannot reactivate an old facade.");
         }
 
@@ -165,12 +156,8 @@ namespace DTMAPI.UnitTests
             demo.Close();
             Assert(demo.RestoreAttempts == 2 && demo.UnpatchAttempts == 1, "Completed example cleanup is idempotent.");
             var failedOwner = new Samples.OwnedCleanup.CleanupDemo(f.Service<IDtmOwnedResources>("OwnerClose"));
-            var first = f.Runtime.RemoveOwner("OwnerClose", ModOwnerCleanupReason.EntryFailed);
-            Assert(first.FailureCount == 1 && first.RemainingResources == 1 && !failedOwner.HookAttached,
-                "Owner shutdown must retain the example's actual failed native restoration in its final result.");
-            var second = f.Runtime.RemoveOwner("OwnerClose", ModOwnerCleanupReason.EntryFailed);
-            Assert(second.FailureCount == 0 && second.RemainingResources == 0 && failedOwner.Rate == 1,
-                "A closed owner's failed restoration can finish on the next cleanup pass.");
+            f.Runtime.RemoveOwner("OwnerClose");
+            Assert(!failedOwner.HookAttached, "Disposal detaches the native hook even if restoration fails.");
             var newOwner = new Samples.OwnedCleanup.CleanupDemo(f.Service<IDtmOwnedResources>("OwnerClose"));
             failedOwner.Close();
             Assert(newOwner.Rate == 3 && newOwner.HookAttached, "An old example handle cannot restore the replacement activation.");
@@ -188,8 +175,7 @@ namespace DTMAPI.UnitTests
             {
                 Assert(Thread.CurrentThread.ManagedThreadId == f.MainThread, "Commands must run on Runtime thread.");
                 arguments = context.Arguments; calls++;
-                for (int i = 0; i < 32; i++) Assert(context.WriteLine("ok"), "Bounded output should accept its first 32 lines.");
-                Assert(!context.WriteLine("overflow"), "Output must reject excess lines.");
+                Assert(context.WriteLine("ok"), "An active command accepts output.");
             }, alias: "say", description: "Echo arguments");
             AssertThrows(() => b.Register("other", _ => { }, alias: "SAY"), "Alias conflict must reject whole registration.");
             Assert(!b.GetHelp().Any(info => info.Name == "Owner.B/other"), "Rejected alias cannot leak its canonical registration.");
@@ -198,7 +184,7 @@ namespace DTMAPI.UnitTests
             Assert(calls == 0, "Execute must not invoke inline before the Runtime drains work.");
             f.Runtime.BeginTick(1); f.Runtime.Drain();
             var result = execution.GetAwaiter().GetResult();
-            Assert(result.Work.Status == DtmWorkStatus.Succeeded && result.OwnerId == "Owner.A" && result.Output.Count == 32 && arguments!.SequenceEqual(new[] { "two words", "", "escaped space" }), "Command parser/output/owner result must reflect the real dispatch.");
+            Assert(result.Work.Status == DtmWorkStatus.Succeeded && result.OwnerId == "Owner.A" && result.Output.SequenceEqual(new[] { "ok" }) && arguments!.SequenceEqual(new[] { "two words", "", "escaped space" }), "Command parser/output/owner result must reflect the real dispatch.");
             Assert(a.Execute("missing").Result.Work.ErrorCode == "unknown-command" && a.Execute("say 'unterminated").Result.Work.ErrorCode == "invalid-command", "Malformed/unknown commands must return actionable results.");
             Assert(a.Execute("help").Result.Output.Any(line => line.Contains("Owner.A/echo")), "Help comes from actual registrations.");
             using var worldCommand = a.Register("world", _ => throw new Exception(), DtmWorkScope.CurrentWorld);
@@ -222,7 +208,7 @@ namespace DTMAPI.UnitTests
             Assert(failedResult.Work.Status == DtmWorkStatus.Failed && good.GetAwaiter().GetResult().Work.Status == DtmWorkStatus.Succeeded, "Command exception must isolate owners.");
             Assert(failedResult.Output.SequenceEqual(new[] { "before failure" }) && !failedContext!.WriteLine("after completion"),
                 "A failed command preserves completed output and closes its context before its result is observed.");
-            f.Runtime.RemoveOwner("Owner.A", ModOwnerCleanupReason.RuntimeShutdown);
+            f.Runtime.RemoveOwner("Owner.A");
             Assert(!b.GetHelp().Any(info => info.OwnerId == "Owner.A") && a.Execute("Owner.B/boom").Result.Work.ErrorCode == "owner-closed", "Owner close clears commands and rejects held caller facade.");
         }
 
@@ -230,9 +216,9 @@ namespace DTMAPI.UnitTests
         {
             internal readonly int MainThread = Thread.CurrentThread.ManagedThreadId;
             internal double Now;
-            internal int Errors;
+            internal readonly DiagnosticsService Diagnostics = new DiagnosticsService(new RuntimePaths(".", "."));
             internal readonly PlatformRuntimeServices Runtime;
-            internal PlatformFixture() { Runtime = new PlatformRuntimeServices(() => Thread.CurrentThread.ManagedThreadId == MainThread, (_, _, _) => Errors++, () => Now); }
+            internal PlatformFixture() { Runtime = new PlatformRuntimeServices(() => Thread.CurrentThread.ManagedThreadId == MainThread, Diagnostics, () => Now); }
             internal T Service<T>(string owner) where T : class => (T)Runtime.Resolve(owner, typeof(T))!;
             internal void Ready() { Runtime.BeginSaveAttempt(); Runtime.ObserveAfterLoad(); Runtime.CompleteSaveAttempt(true); Runtime.ObserveWorldReady(); }
         }

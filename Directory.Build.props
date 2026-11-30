@@ -19,7 +19,7 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'DTMAPI.AudioContent' Or '$(MSBuildProjectName)' == 'DTMAPI.AudioPreparation' Or '$(MSBuildProjectName)' == 'DTMAPI.Modules.Audio' Or
                             '$(MSBuildProjectName)' == 'DTMAPI.RuntimeModules' Or '$(MSBuildProjectName)' == 'DTMAPI.AnimalContent' Or '$(MSBuildProjectName)' == 'DTMAPI.Modules.Animals' Or
-                            '$(MSBuildProjectName)' == 'DTMAPI.MonsterContent' Or '$(MSBuildProjectName)' == 'DTMAPI.MonsterContent.Authoring' Or '$(MSBuildProjectName)' == 'DTMAPI.Modules.Monsters'">
+                            '$(MSBuildProjectName)' == 'DTMAPI.SettingsUi'">
     <FileVersion>$(DtmApiBinaryFileVersion)</FileVersion>
     <Version>$(DtmApiReleaseVersion)</Version>
     <InformationalVersion>$(DtmApiReleaseVersion)</InformationalVersion>

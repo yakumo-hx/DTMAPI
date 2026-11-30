@@ -2,15 +2,15 @@
 
 DTMAPI provides a Mod runtime and optional authoring tools for Doloc Town. Game assemblies target `netstandard2.0`; source tools and tests use the .NET 8 SDK pinned by this repository.
 
-The current development version is `0.7.5`. This directory contains the public source; installable packages are available from [Releases](https://github.com/yakumo-hx/DTMAPI/releases). See the [changelog](CHANGELOG.md) for changes and migration guidance.
+The current version is `0.7.7`. This directory contains the public source; installable packages are available from [Releases](https://github.com/yakumo-hx/DTMAPI/releases). See the [changelog](CHANGELOG.md) for changes and migration guidance.
 
-Start with the [Chinese guide](README.md), [author guide](docs/authors/README.md), [migration guide](docs/authors/MIGRATION.md), or [contribution guide](CONTRIBUTING.md). Ordinary projects can reference the API directly. The SDK is optional, does not issue Runtime admission proofs, and packages existing directories without rebuilding them.
+Start with the [Chinese guide](README.md), [author guide](docs/authors/README.md), [migration guide](docs/authors/MIGRATION.md), or [contribution guide](CONTRIBUTING.md). Ordinary projects can reference the API directly. The SDK is optional; `pack` archives existing directories without rebuilding them.
 
-## 0.7.5 review scope
+## What is here
 
-The candidate includes loading based on actual dependencies, an optional SDK, built-in demand-driven animal, monster and audio modules, audio preparation tools, configuration and diagnostics improvements, installer/uninstaller tools, and independent Mod source.
+The Runtime, the optional author SDK, the built-in animal and audio modules, audio preparation tools, the installer, and source for the first-party Mods.
 
-This version removes legacy public APIs and diagnostic DTOs. `ManifestVersion=2` requires the matching Runtime. Update the Y console and current animal, monster and audio consumers together with the Runtime; retired standalone Hosts and replaced content formats have no compatibility layer. Follow the migration guide and validate the scenarios your Mod uses.
+0.7.7 removes a set of public interfaces. Mods that use them must be changed and recompiled; the [migration guide](docs/authors/MIGRATION.md) lists each one.
 
 ## Build and test
 

@@ -21,7 +21,8 @@ namespace DTMAPI.BepInExBootstrap
 
         public string GamePath { get; }
         public string PluginPath { get; private set; }
-        public string HostName => "BepInEx";
+        public string HostName => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CX_BOTTLE")) ? "CrossOver / BepInEx" :
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("STEAM_COMPAT_DATA_PATH")) ? "Proton / BepInEx" : "BepInEx";
         public void Log(string message) => logger.LogInfo(message);
         public void LogWarning(string message) => logger.LogWarning(message);
         public void LogError(string message, Exception? exception = null) => logger.LogError(exception == null ? message : message + Environment.NewLine + exception);

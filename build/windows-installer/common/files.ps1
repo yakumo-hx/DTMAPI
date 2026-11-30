@@ -316,13 +316,6 @@ function Get-DtmApiRuntimeAssemblies {
     return [DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::Assemblies
 }
 
-function Get-DtmApiRuntimeToolFile {
-    param([switch] $Package)
-    Import-DtmApiRuntimePackageFiles
-    if ($Package) { return [DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::GetPackageTools($true) }
-    return [DTMAPI.MultiPlatformInstaller.RuntimePackageFiles]::GetInstalledTools($true, $true)
-}
-
 function Get-DtmApiRuntimeComponentFile {
     param([string] $RelativePath)
     Import-DtmApiRuntimePackageFiles
@@ -344,9 +337,3 @@ function Get-DtmApiRuntimeComponentFile {
         }
     }
 }
-
-function Get-DtmApiRuntimeModuleFile {
-    param([string] $RelativePath)
-    Get-DtmApiRuntimeComponentFile -RelativePath $RelativePath
-}
-

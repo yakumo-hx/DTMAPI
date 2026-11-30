@@ -27,9 +27,8 @@ namespace DTMAPI.Core.Runtime
         {
             if (runtimeModuleIds.Count == 0) return;
             runtimeComponents = new RuntimeComponentFiles(Paths.GamePath);
-            RegisterModOwnerCleanupParticipant(runtimeModules);
             try { moduleCatalog = (IRuntimeModuleCatalog)Activator.CreateInstance(runtimeComponents.Load("DTMAPI.RuntimeModules").GetType("DTMAPI.RuntimeModules.Entry", true)!)!; }
-            catch (Exception ex) { Diagnostics.RecordError("DTMAPI", "Runtime modules unavailable.", ex.GetBaseException().Message); return; }
+            catch (Exception ex) { Diagnostics.RecordError("DTMAPI", "无法加载内置模块。", ex.ToString()); return; }
             foreach (string provider in runtimeModuleIds)
             {
                 try
@@ -38,11 +37,12 @@ namespace DTMAPI.Core.Runtime
                     var module = moduleCatalog.Create(provider);
                     runtimeModules.Register(module, new ModuleContext(this, provider));
                     modOwnerLifecycle.Activate(provider);
+                    entryRegistrations.Remove(provider);
                 }
                 catch (Exception ex)
                 {
-                    Diagnostics.RecordError(provider, "Runtime module unavailable.", ex.GetBaseException().Message);
-                    DeactivateOwner(provider, ModOwnerCleanupReason.EntryFailed, true);
+                    Diagnostics.RecordError(provider, "模块启动失败。", ex.ToString());
+                    RollbackFailedEntry(provider);
                 }
             }
         }
@@ -52,9 +52,9 @@ namespace DTMAPI.Core.Runtime
             internal ModuleContext(DtmApiRuntime runtime, string provider)
             {
                 this.runtime = runtime; ProviderId = provider;
-                Monitor = new FileMonitor(runtime.host, provider, runtime.Diagnostics.LatestLogPath, runtime.Diagnostics.RecordError);
+                Monitor = runtime.MonitorFor(provider);
                 Runtime = (IDtmRuntimeContext)runtime.platformServices.Resolve(provider, typeof(IDtmRuntimeContext))!;
-                Scheduler = (IDtmScheduler)runtime.platformServices.Resolve(provider, typeof(IDtmScheduler))!;
+                Scheduler = runtime.platformServices.GetScheduler(provider);
             }
             public string ProviderId { get; }
             public IMonitor Monitor { get; }
@@ -70,15 +70,14 @@ namespace DTMAPI.Core.Runtime
                 runtime.EnsureModOwnerRegistrationAllowed(ProviderId);
                 var assembly = runtime.runtimeComponents!.Load(component);
                 runtime.activeDependencyLoader!.RecordBinding(ProviderId, assembly);
-                runtime.MarkManagedAssemblyLoadAttempt(ProviderId);
                 return (T)Activator.CreateInstance(assembly.GetType(component + ".NativeModule", true)!, arguments)!;
             }
+            public void ReportErrorOnce(string owner, string message, string details) => runtime.Diagnostics.RecordErrorOnce(owner, message, details);
             public void AuthorizePatches(Action install)
             {
                 runtime.EnsureModOwnerRegistrationAllowed(ProviderId);
                 install();
             }
-            public void PublishStatus(string status, string detail) => Monitor.Log("Module " + status + "; " + detail);
         }
         private sealed class ModuleOwnerContext : IRuntimeModuleOwnerContext
         {
@@ -96,8 +95,8 @@ namespace DTMAPI.Core.Runtime
             public IManifest Manifest { get; }
             public int LoadOrder => runtime.ResolveOwnerLoadIndex(source.Manifest) ?? throw new InvalidOperationException("Owner load order unavailable.");
             public int OfficialOrder => runtime.ResolveOfficialOwnerOrder(source.Manifest) ?? throw new InvalidOperationException("Official Owner order unavailable.");
-            public IModResourceHelper Resources { get; }
-            public IOwnerFileHelper Files { get; }
+            public IPackageResourceReader Resources { get; }
+            public IPackageTextReader Files { get; }
             public void Guard()
             {
                 runtime.EnsureModHelperRuntimeThread(Manifest.UniqueID); guard();
@@ -106,17 +105,23 @@ namespace DTMAPI.Core.Runtime
             public PackageResourceReference Reference(string key) => ((ModResourceService)Resources).BackgroundReference(key,
                 string.Join("\n", Manifest.UniqueID, source.Source, source.OfficialId, source.RootPath, source.Manifest.Version));
             public T? GetApi<T>(string provider) where T : class => runtime.ModRegistry.GetContributionApi<T>(Manifest, provider, Guard);
-            public bool HasRequiredDependency(string provider) => runtime.ModuleDependencyAllowed(source, provider);
-            public void Report(string section, string message) => runtime.Diagnostics.RecordError(Manifest.UniqueID, "Content contribution: " + section, message);
-            public IRuntimeContribution CreateContribution(string id) { Guard(); return runtime.ownerDependencies.CreateContribution(Manifest.UniqueID, id, Guard); }
+            public void Report(string section, string message)
+            {
+                runtime.Diagnostics.RecordError(Manifest.UniqueID, "加载内容失败：" + section, message);
+            }
+            public IRuntimeContribution CreateContribution(string id) { Guard(); return runtime.CreateContribution(Manifest.UniqueID, id, Guard); }
         }
-        private bool ModuleDependencyAllowed(DiscoveredMod source, string provider)
+        private ContributionScope CreateContribution(string owner, string id, Action guard)
         {
-            if (!ModRegistry.TryGetVersion(provider, out string version)) return false;
-            if (source.Manifest.DependencyContract != null)
-                return source.Manifest.DependencyContract.Dependencies.Any(d => d.Required && string.Equals(d.Id, provider, StringComparison.OrdinalIgnoreCase) && PackageRangeSatisfied(d, version));
-            return ((IManifest)source.Manifest).Dependencies.Any(d => d.Required && string.Equals(d.UniqueID, provider, StringComparison.OrdinalIgnoreCase) && IsVersionRequirementSatisfied(d.MinimumVersion, version, out _));
+            var scope = new ContributionScope(owner, id, guard);
+            TrackEntryRegistration(owner, () =>
+            {
+                if (!scope.TryClose(out string error))
+                    Diagnostics.RecordError(owner, "清理内容失败。", error);
+            });
+            return scope;
         }
+
         private void CoordinateRuntimeModuleContent(DiscoveredMod mod)
         {
             if (moduleCatalog == null) return;
@@ -127,7 +132,7 @@ namespace DTMAPI.Core.Runtime
                 string path = OwnerFilePath.Resolve(mod.RootPath, contentPath);
                 if (!File.Exists(path))
                     return;
-                scope = ownerDependencies.CreateContribution(mod.Manifest.UniqueID, contentPath, () =>
+                scope = CreateContribution(mod.Manifest.UniqueID, contentPath, () =>
                 {
                     EnsureModOwnerRegistrationAllowed(mod.Manifest.UniqueID);
                 });
@@ -137,7 +142,7 @@ namespace DTMAPI.Core.Runtime
             catch (Exception ex)
             {
                 scope?.TryClose(out _);
-                Diagnostics.RecordError(mod.Manifest.UniqueID, "Runtime content contribution failed.", ex.GetBaseException().Message);
+                Diagnostics.RecordError(mod.Manifest.UniqueID, "加载 PackData/content.json 失败。", ex.ToString());
             }
         }
     }

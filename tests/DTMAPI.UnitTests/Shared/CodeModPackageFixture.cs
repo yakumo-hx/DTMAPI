@@ -18,7 +18,6 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using DTMAPI.Core.Diagnostics;
 using DTMAPI.Core.Logging;
-using DTMAPI.Core.Manager;
 using DTMAPI.Core.Manifesting;
 using DTMAPI.Core.Runtime;
 using DTMAPI.Core.Services;
@@ -48,13 +47,6 @@ namespace DTMAPI.UnitTests
             return modDir;
         }
 
-        private static string InvokeFailedOwnerCleanup(DtmApiRuntime runtime, string ownerId)
-        {
-            var lifecycle = (ModOwnerLifecycleCoordinator)typeof(DtmApiRuntime)
-                .GetField("modOwnerLifecycle", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime)!;
-            if (!lifecycle.TryGetState(ownerId, out _))
-                runtime.BeginOwnerEntry(ownerId);
-            return runtime.DeactivateOwner(ownerId, ModOwnerCleanupReason.EntryFailed, shutdown: false);
-        }
+
     }
 }

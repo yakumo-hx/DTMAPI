@@ -41,7 +41,7 @@ namespace DTMAPI.UnitTests
             var runtime = new DtmApiRuntime(
                 new FakeHost(dir),
                 menu);
-            runtime.Start();
+            runtime.Start(string.Empty);
 
             IConfigMenuPage page = menuRuntime.GetPage(manifest.UniqueID) ?? throw new InvalidOperationException("Disabled page should exist.");
             Assert(page.IsLocked, "Disabled discovered mod should lock its config page.");
@@ -103,11 +103,7 @@ namespace DTMAPI.UnitTests
             Assert(enabledLocal != null && enabledLocal.Source == "Local" && !enabledLocal.OfficialEnabled &&
                 !enabledLocalRuntime.LoadedMods.Any(mod => mod.Manifest.UniqueID == "Yuuka.DTMAPI.Duplicate.EnabledLocal"),
                 "A same-ID package under <game>/Mods must not override disabled official Local/Workshop state.");
-            AuthorSourceSelectionDecision decision = enabledLocalRuntime.AuthorSourceSelectionDecisions.Single(row =>
-                row.UniqueId == "Yuuka.DTMAPI.Duplicate.EnabledLocal");
-            Assert(decision.Candidates.Count == 1 && decision.Candidates.All(candidate => candidate.Source == "Local" &&
-                !PathsEqualForTest(candidate.RootPath, Path.Combine(enabledLocalRuntime.Paths.LegacyDevelopmentModsPath, "Yuuka_DTMAPI_Duplicate_EnabledLocal"))),
-                "Only the official Local candidate remains when Workshop has no native path proof; the game Mods directory is not a candidate.");
+
         }
 
     }

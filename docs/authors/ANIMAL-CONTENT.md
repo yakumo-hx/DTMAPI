@@ -2,7 +2,7 @@
 
 用内容包给游戏加新的动物。物种、成长、日程、产物、价格都写在官方的 `Content/animal_tbanimal.json` 里，跟官方内容一样；DTMAPI 只补游戏没有的部分：用 PNG 换动物的画面、加载自带的动画机、给动物配叫声。
 
-畜牧 API 是 Experimental，以后的版本还会改。完整的 JSON、PNG、WAV 例子见[动物教程](content-packs/custom-animal-tutorial.html)。
+完整的 JSON、PNG、WAV 例子见[动物教程](content-packs/custom-animal-tutorial.html)。
 
 ## PNG 动物
 
@@ -84,37 +84,9 @@
 
 `stage` 写 `child` 或 `adult`，`nativeEvent` 写游戏在这个时机原本要播的事件名，`sound` 写 `audio.events` 里的 `key`。只换叫声的包不需要 `definitions`。声音的写法见[音频](AUDIO-CONTENT.md)。
 
-## C# API
-
-引用 `DTMAPI.AnimalContent.dll`（`Private=false`，不要复制进包里），用跟 JSON 一样的字段：
-
-```csharp
-using DTMAPI.AnimalContent;
-
-var api = helper.ModRegistry.GetApi<IAnimalContentApi>(AnimalModule.ProviderId);
-var registration = api.Register(new AnimalDefinitionBatch
-{
-    Definitions = new[]
-    {
-        new AnimalDefinition
-        {
-            SpeciesId = "my_bird",
-            AnimatorMode = "pngSpriteOverride",
-            TemplateSpritePrefix = "anim_animal_chicken",
-            CustomSpritePrefix = "anim_animal_my_bird"
-        }
-    }
-});
-
-// 不再需要时释放。Mod 退出时也会自动释放。
-registration.Dispose();
-```
-
-叫声用 `api.RegisterVoices(...)`：每项给出物种、`AnimalStage.Child` 或 `Adult`、原生事件名，以及从音频 API 拿到的 `IAudioSound`。
-
 ## 要注意的
 
 - 内容只在包加载时读一次。改了文件，重新部署并重启游戏。
 - 同一个物种 ID 只能有一个定义；自带动画机的 key 也不能重复。一批定义里有一项冲突，整批都不登记，之前登记的不受影响。释放以后可以再用同一个 ID。
 - 叫声准备失败或被释放，动物照样在，播原来的叫声。
-- 畜牧 API 不负责生成动物、繁殖、改存档；Mod 不在时也不替它保管动物。
+- 畜牧模块不负责生成动物、繁殖、改存档；Mod 不在时也不替它保管动物。

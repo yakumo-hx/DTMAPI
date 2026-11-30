@@ -1,9 +1,5 @@
-# AnimalHusbandryProgress
+# 牧铃产物进度
 
-Managed Advanced CodeMod for the animal bell viewer, requiring Runtime 0.7.0.
+打开牧铃，选择动物即可查看它的各项产物进度。进度条按完成比例从高到低排列，数值显示当前进度和产出所需进度。超过三行时可以滚动查看。
 
-Shows every valid output from the merged native husbandry table, including custom animal outputs. Rows sort by progress, then name; the view scrolls after three rows and reuses its existing objects when selecting another animal. Names follow the current game language. Unknown item names fall back to their IDs; invalid thresholds are omitted.
-
-The only settings are the color preset and custom color. Older enable/cache/logging settings are ignored. It reads animal progress without changing animal state, AI, host membership or save data.
-
-The product owns its four native patches, selected-animal binding and scroll view. Public APIs provide item names, configuration, reflection and owner resource cleanup. Closing the panel removes only its own objects; failed owner cleanup remains registered for retry.
+Mod 动物的隐藏产物也会显示。进度条颜色可以在 Mod 配置中选择，也可以输入六位自定义色值。

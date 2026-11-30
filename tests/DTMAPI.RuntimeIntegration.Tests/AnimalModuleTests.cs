@@ -39,14 +39,12 @@ namespace DTMAPI.UnitTests
             var sibling = api.Register(Png("sibling"));
             var independent = other.Register(Png("other"));
             first.Dispose();
-            Check(host.Scopes.CountContributions("A") == 1 && host.Native.Active.Count() == 2, "Single release must clear its scope and preserve sibling and other Mod.");
+            Check(host.Native.Active.Count() == 2, "Single release must clear its scope and preserve sibling and other Mod.");
             var replacement = api.Register(Png("hatch")); first.Dispose();
             Check(replacement.GetSnapshot().State == AnimalRegistrationState.Ready, "An old released handle cannot revoke a reused identity.");
-            Check(host.Scopes.PrepareContributionsExit("A", out _), "Mod exit releases all its accepted definitions.");
-            Check(host.Native.Active.Count() == 1 && independent.GetSnapshot().State == AnimalRegistrationState.Ready, "Mod exit cannot release another Mod.");
-            host.Native.OnRegister = () => host.Scopes.PrepareContributionsExit("A", out _);
-            Reject(() => api.Register(Png("reentrant"))); host.Native.OnRegister = null;
-            Check(host.Native.Active.Count() == 1 && host.Scopes.CountContributions("A") == 0, "Exit inside native activation rolls back the late result and provider use.");
+            sibling.Dispose();
+            replacement.Dispose();
+            Check(host.Native.Active.Count() == 1 && independent.GetSnapshot().State == AnimalRegistrationState.Ready, "Disposing handles preserves another Mod's registration.");
             using var reused = api.Register(Png("reentrant"));
             Check(host.Created == 1, "Successful drain allows the same backend and IDs to be reused.");
             Check(AnimalNativeRules.MapSprite("anim_animal_chicken", "anim_animal_hatch", "anim_animal_chicken_child_walk_2") == "anim_animal_hatch_young_walk_2", "Child mapping preserves the frame convention.");
@@ -112,7 +110,6 @@ namespace DTMAPI.UnitTests
         private sealed class Fixture : IRuntimeModuleContext, IDisposable
         {
             private readonly AnimalService service = new AnimalService();
-            internal readonly OwnerDependencyStore Scopes = new OwnerDependencyStore();
             internal readonly Backend Native = new Backend(); internal int Created;
             internal readonly string Root = Path.Combine(Path.GetTempPath(), "dtmapi-animal-module-" + Guid.NewGuid().ToString("N"));
             private Func<IRuntimeModuleOwnerContext, object> factory = null!;
@@ -123,25 +120,24 @@ namespace DTMAPI.UnitTests
             public IDtmRuntimeContext Runtime { get; } = new Context();
             public IDtmScheduler Scheduler => throw new NotSupportedException();
             public string ComponentDirectory => Root; public string CacheDirectory => Root;
+            public void ReportErrorOnce(string owner, string message, string details) { }
             public void AuthorizePatches(Action install) => install();
             public T ReadConfig<T>() where T : new() => new T();
             public void RegisterApi<T>(Func<IRuntimeModuleOwnerContext, T> create) where T : class => factory = owner => create(owner);
             public T CreateBackend<T>(string component, params object[] arguments) where T : class { Created++; return (T)(object)Native; }
-            public void PublishStatus(string status, string detail) { }
-            public void Dispose() { Check(Scopes.PrepareContributionsExit(ProviderId, out _), "Scope cleanup"); Check(service.TryClose().Released, "Module cleanup"); Directory.Delete(Root, true); }
+            public void Dispose() { Check(service.TryClose().Released, "Module cleanup"); Directory.Delete(Root, true); }
             internal sealed class OwnerContext : IRuntimeModuleOwnerContext
             {
                 private readonly Fixture host;
                 internal OwnerContext(Fixture host, string id) { this.host = host; Manifest = new ManifestModel { UniqueID = id }; Resources = new ModResourceService(host.Root, Guard); Files = new OwnerFileService(host.Root, Guard); }
                 public IManifest Manifest { get; }
                 public int LoadOrder => 1; public int OfficialOrder => 1;
-                public IModResourceHelper Resources { get; } public IOwnerFileHelper Files { get; }
+                public IPackageResourceReader Resources { get; } public IPackageTextReader Files { get; }
                 public void Guard() { }
                 public PackageResourceReference Reference(string key) => ((ModResourceService)Resources).BackgroundReference(key, Manifest.UniqueID);
                 public T? GetApi<T>(string provider) where T : class => provider == AnimalModule.ProviderId ? (T)host.factory(this) : null;
-                public bool HasRequiredDependency(string provider) => false;
                 public void Report(string section, string message) { }
-                public IRuntimeContribution CreateContribution(string id) => host.Scopes.CreateContribution(Manifest.UniqueID, id, Guard);
+                public IRuntimeContribution CreateContribution(string id) => new ContributionScope(Manifest.UniqueID, id, Guard);
             }
         }
         private sealed class Backend : IAnimalBackend

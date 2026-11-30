@@ -1,6 +1,6 @@
 # JSON + PNG + WAV 自定义小动物指南
 
-用 JSON 定义原生物种、日程、产物和商店，用 PNG 绘制动物，用 WAV 替换该物种的叫声。本页以 `my_mireling` 为例，复用沼泽兽的原生动画机和日程。按文件复制的哈奇示例见[新增养殖动物 HTML 教程](custom-animal-tutorial.html)，C# 注册见[畜牧 API](../ANIMAL-CONTENT.md)。
+用 JSON 定义原生物种、日程、产物和商店，用 PNG 绘制动物，用 WAV 替换该物种的叫声。本页以 `my_mireling` 为例，复用沼泽兽的原生动画机和日程。按文件复制的哈奇示例见[新增养殖动物 HTML 教程](custom-animal-tutorial.html)。
 
 官方动画机地址直接填写在动物表里；DTMAPI 定义只补充 PNG 帧映射。内容在包首次加载时读取，修改后重启游戏。当前不提供自定义整套 AI 的声明格式。
 
@@ -310,7 +310,7 @@ PNG 动物在 `animals.definitions` 中登记物种和帧前缀：
 
 PNG 路线不填写 AI 模板、`templateSpeciesId` 或成年/幼体动画机键。行为只读取实际动物实例的原生 `ScheduleId`，内容包在官方动物表的 `schedule_id` 中设置它。
 
-`assetBundle` 模式才需要 `animatorBundle`，以及至少一组 `adultAnimatorKey` / `adultAnimatorAsset` 或 `childAnimatorKey` / `childAnimatorAsset`。每组 key 与 asset 必须成对。`templateSpeciesId` 只为 bundle 加载失败提供原生动画机回退；详细例子见[畜牧 API](../ANIMAL-CONTENT.md)。
+`assetBundle` 模式才需要 `animatorBundle`，以及至少一组 `adultAnimatorKey` / `adultAnimatorAsset` 或 `childAnimatorKey` / `childAnimatorAsset`。每组 key 与 asset 必须成对。`templateSpeciesId` 只为 bundle 加载失败提供原生动画机回退；详细例子见[畜牧](../ANIMAL-CONTENT.md)。
 
 未知模式和缺失 PNG 前缀会拒绝这批定义，其他有效分区继续加载。物种 ID 全局排他，assetBundle 的动画机键也排他。新动物复用鸡时，`speciesId` 仍填自己的 ID，例如 `my_bird`。
 
@@ -942,7 +942,7 @@ entries
 
 1. 启用内容包，启动游戏。
 2. 查看日志中是否有你的 `UniqueID` 被 DTMAPI 识别。
-3. 查看日志中是否注册了你的 `PackData/content.json` 的 `animals.definitions` 和 `PackData/content.json` 的 `animals.voices`。
+3. 搜索包 ID，确认显示“已加载”。如有 Error，查看报错的内容段和资源路径。
 4. 用商店或调试控制台获得 `sack_my_mireling`。
 5. 放出幼体，确认显示不是原版模板动物。
 6. 幼体走路、待机、跳跃、睡觉、吃饭都不缺帧。
@@ -957,15 +957,7 @@ entries
 15. 检查产物是否进入预期产物路线。
 16. 正常退出游戏，确认没有残留 `DolocTown.exe`。
 
-建议记录的日志关键词：
-
-```text
-ContentPack
-DTMAPI.Animals
-animals.definitions
-Animals PNG
-Animals AI default state
-```
+排查时先搜索方括号里的包 ID。缺少 WAV 时，先查 `加载内容失败：audio` 和报错里的文件名。音频没有注册成功时，动物模块会跳过叫声绑定。音频已注册但绑定失败时，查 `加载内容失败：animals.voices`。如果听到游戏原声，日志里又没有错误，请逐字核对 `nativeEvent` 与该阶段的 `sound_event`。两者不同就不会替换声音。动物定义本身加载失败时，查 `加载内容失败：animals.definitions`。
 
 ## 常见问题
 
@@ -998,7 +990,7 @@ Animals AI default state
 - `stage` 是否写 `child` / `adult`，不是 `young`。
 - `speciesId` 是否等于你的动物 ID。
 - `nativeEvent` 是否等于 `animal_tbanimal.json` 里对应阶段的 `sound_event`。
-- 日志里是否有 `rejected missing WAV`、`invalid AnimalVoice stage`、`unreviewed AnimalVoice event`。
+- 日志里是否有 包 ID 对应的音频资源路径、`动物叫声阶段应为 child 或 adult` 或 `animals.voices` 错误。
 
 ### 图鉴不显示或图鉴字段没生效
 

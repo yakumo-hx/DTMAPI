@@ -27,15 +27,14 @@ namespace DTMAPI.Core.Runtime
 
         private readonly Dictionary<string, Entry> entries = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
         private readonly List<Entry> rows = new List<Entry>();
-        internal string Id { get; } = Guid.NewGuid().ToString("N");
         internal IReadOnlyList<Entry> Entries => rows.AsReadOnly();
 
-        internal FrozenModLoadPlan(IEnumerable<DiscoveredMod> ordered, Action<string> log)
+        internal FrozenModLoadPlan(IEnumerable<DiscoveredMod> ordered)
         {
-            Append(ordered, log);
+            Append(ordered);
         }
 
-        internal void Append(IEnumerable<DiscoveredMod> ordered, Action<string> log)
+        internal void Append(IEnumerable<DiscoveredMod> ordered)
         {
             var added = new List<Entry>();
             foreach (var mod in ordered)
@@ -58,9 +57,6 @@ namespace DTMAPI.Core.Runtime
                 { Id = row.Owner, OfficialPriority = Priority(row.Source) })).ToArray();
             for (int index = 0; index < official.Length; index++)
                 entries[official[index].Id].OfficialLoadIndex = officialStart + index;
-            foreach (Entry row in added)
-                log("ModLoadPlan plan=" + Id + "; owner=" + row.Owner + "; loadIndex=" + row.LoadIndex +
-                    "; officialOrder=" + row.OfficialLoadIndex + "; officialPriority=" + row.Source.OfficialPriority);
         }
 
         internal static int? Priority(DiscoveredMod mod) => mod.OfficialPriority < 0 ? (int?)null : mod.OfficialPriority;

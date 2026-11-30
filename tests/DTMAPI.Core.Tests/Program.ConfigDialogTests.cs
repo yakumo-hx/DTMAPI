@@ -53,7 +53,7 @@ namespace DTMAPI.UnitTests
             {
                 var registry = new ConfigMenuRegistry();
                 var runtime = new DtmApiRuntime(new FakeHost(NewTempGameDir()), registry);
-                runtime.Start();
+                runtime.Start(string.Empty);
                 var owner = new ManifestModel { UniqueID = "Tests.Dialog", Version = "1.0.0", Name = "Dialog" };
                 runtime.BeginOwnerEntry(owner.UniqueID); runtime.ActivateOwnerEntry(owner);
                 var api = (IDtmConfigMenuDialogsApi)((IOwnerBoundApiFactory)registry).CreateOwnerBoundApi(typeof(IDtmConfigMenuApi), owner,
@@ -83,12 +83,12 @@ namespace DTMAPI.UnitTests
                 var thread = new Thread(() => { try { second.Close(); } catch (Exception ex) { wrongThread = ex; } });
                 thread.Start(); thread.Join();
                 Assert(wrongThread is InvalidOperationException && second.IsOpen, "Off-thread close is rejected before mutation.");
-                runtime.DeactivateOwner(owner.UniqueID, ModOwnerCleanupReason.EntryFailed, false);
+                runtime.RollbackFailedEntry(owner.UniqueID);
                 Assert(!second.IsOpen && runtime.ConfigDialogs.CountOwnerResources(owner.UniqueID) == 0 && selections == 1,
                     "Owner removal clears dialogs even when the owner has no registered page, without selecting an action.");
                 Assert(runtime.UI.IsOpen, "Removing a child owner does not close the platform parent.");
                 AssertThrows(() => api.TryShowDialog(owner, request, _ => { }, out _), "Inactive facade cannot open another dialog.");
-                runtime.NotifyRuntimeShutdown("dialog test complete");
+                runtime.NotifyRuntimeShutdown();
             }
             finally { RestorePersistentRoot(previousRoot); }
         }
@@ -102,18 +102,16 @@ namespace DTMAPI.UnitTests
                 {
                     var registry = new ConfigMenuRegistry();
                     var runtime = new DtmApiRuntime(new FakeHost(NewTempGameDir()), registry);
-                    runtime.Start();
+                    runtime.Start(string.Empty);
                     var owner = new ManifestModel { UniqueID = "Tests.Dialog", Version = "1.0.0" };
                     runtime.BeginOwnerEntry(owner.UniqueID); runtime.ActivateOwnerEntry(owner);
                     var dialog = new DtmConfigDialog("Title", "Body", new[] { new DtmConfigDialogButton("ok", "OK") }, "ok");
-                    runtime.ConfigDialogs.Show = _ => scenario == "render-throw" ? throw new Exception("render failure") : scenario != "render-false";
-                    bool eventFired = false;
-                    runtime.Events.CreateProxy("Tests.Observer").UI.MenuOpened += (_, _) =>
+                    runtime.ConfigDialogs.Show = view =>
                     {
-                        if (eventFired) return;
-                        eventFired = true;
+                        if (scenario == "render-throw") throw new Exception("render failure");
                         if (scenario == "reenter") Assert(!registry.TryShowDialog(owner, dialog, _ => { }, out _), "Opening reservation rejects synchronous reentry.");
-                        if (scenario == "deactivate") runtime.DeactivateOwner(owner.UniqueID, ModOwnerCleanupReason.EntryFailed, false);
+                        if (scenario == "deactivate") runtime.RollbackFailedEntry(owner.UniqueID);
+                        return scenario != "render-false";
                     };
                     int selected = 0;
                     bool opened = registry.TryShowDialog(owner, dialog, _ => selected++, out var session);
@@ -138,7 +136,7 @@ namespace DTMAPI.UnitTests
                             Assert(selected == 1 && !runtime.UI.IsOpen && !session!.Close(), "Standalone selection releases exact occupancy once.");
                         }
                     }
-                    runtime.NotifyRuntimeShutdown("dialog test complete");
+                    runtime.NotifyRuntimeShutdown();
                 }
             }
             finally { RestorePersistentRoot(previousRoot); }

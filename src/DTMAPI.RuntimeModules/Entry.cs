@@ -15,7 +15,6 @@ namespace DTMAPI.RuntimeModules
             {
                 case "DTMAPI.Audio": return new AudioService();
                 case "DTMAPI.Animals": return new AnimalService();
-                case "DTMAPI.Monsters": return new DTMAPI.MonsterContent.MonsterService();
                 default: throw new InvalidOperationException("Unknown Runtime module: " + provider);
             }
         }

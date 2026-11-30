@@ -26,7 +26,6 @@ namespace DTMAPI.Core.Runtime
 
         internal DtmMod? GetPublished(string ownerId) => owners.TryGetValue(ownerId, out Owner owner) && owner.Published ? owner.Instance : null;
         internal bool HasPublished(string ownerId) => owners.TryGetValue(ownerId, out Owner owner) && owner.Published;
-        internal string[] PublishedOwners => owners.Where(pair => pair.Value.Published).Select(pair => pair.Key).ToArray();
 
         internal bool TryGetConstructed(string ownerId, out DtmMod instance)
         {
@@ -42,10 +41,6 @@ namespace DTMAPI.Core.Runtime
             return true;
         }
 
-        internal int CountRoots(string ownerId) => owners.TryGetValue(ownerId, out Owner owner)
-            ? (owner.Instance != null ? 1 : 0) + (owner.Published ? 1 : 0) : 0;
-        internal void MarkAssemblyLoadAttempt(string ownerId) => GetOrCreate(ownerId).AssemblyLoaded = true;
-        internal bool HasAssemblyLoadAttempt(string ownerId) => owners.TryGetValue(ownerId, out Owner owner) && owner.AssemblyLoaded;
 
         private Owner GetOrCreate(string ownerId)
         {
@@ -58,7 +53,6 @@ namespace DTMAPI.Core.Runtime
         {
             internal DtmMod? Instance;
             internal bool Published;
-            internal bool AssemblyLoaded;
         }
     }
 }

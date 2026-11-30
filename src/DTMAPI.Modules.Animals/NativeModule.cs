@@ -47,6 +47,7 @@ namespace DTMAPI.Modules.Animals
             var module = current;
             if (module == null || module.registrations.Count == 0 || !module.context.Runtime.IsMainThread) return;
             __state = NativeReplacementScope.Suppress();
+            string voice = "读取动物声音";
             try
             {
                 bool child = Member(Member(__instance, "data"), "isChild") is bool value && value;
@@ -56,11 +57,12 @@ namespace DTMAPI.Modules.Animals
                     .Where(v => v.Voice.SpeciesId == species && v.Voice.Stage == (child ? AnimalStage.Child : AnimalStage.Adult) && v.Voice.NativeEvent == expected)
                     .OrderByDescending(v => v.Registration.Order).ThenByDescending(v => v.Declaration).FirstOrDefault();
                 if (selected == null) return;
+                voice = $"{selected.Registration.Owner}/{species}/{selected.Voice.Stage}/{expected}";
                 selected.Registration.Guard();
                 var candidate = NativeReplacementScope.Enter(selected.Voice.Sound, selected.Registration.Owner, expected, selected.Declaration, selected.Registration.Started);
                 __state = new CallScope(candidate, __state);
             }
-            catch (Exception ex) { module.context.Monitor.Log("Animal voice fallback: " + ex.GetBaseException().Message); }
+            catch (Exception ex) { module.context.Monitor.LogOnce(voice, "播放动物叫声失败，使用游戏原声：" + voice + "。" + ex, DTMAPI.Abstractions.LogLevel.Warn); }
         }
         private static Exception? End(Exception? __exception, IDisposable? __state) { __state?.Dispose(); return __exception; }
         private sealed class CallScope : IDisposable

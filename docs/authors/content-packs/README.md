@@ -27,4 +27,4 @@ YourPack/
       ...
 ```
 
-作者包通过官方本地 MODS 或 Workshop 内容包路径启用。Runtime 0.7.5 当前候选从统一入口 `PackData/content.json` 读取动物、怪物与音频分区；资源路径相对包根。详见[当前模块边界](../../architecture.md)。
+作者包通过官方本地 MODS 或 Workshop 内容包路径启用。Runtime 0.7.7 从统一入口 `PackData/content.json` 读取动物与音频分区；资源路径相对包根。详见[当前模块边界](../../architecture.md)。

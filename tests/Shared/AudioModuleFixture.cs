@@ -12,7 +12,6 @@ using DTMAPI.Core.Services;
 internal sealed class AudioModuleFixture : IRuntimeModuleContext, IDisposable
 {
     private readonly AudioService service = new AudioService();
-    private readonly OwnerDependencyStore scopes = new OwnerDependencyStore();
     private readonly Func<IAudioBackend> backend;
     private readonly Func<IManifest, string> roots;
     private readonly Func<IManifest, int> order;
@@ -21,11 +20,8 @@ internal sealed class AudioModuleFixture : IRuntimeModuleContext, IDisposable
     { this.backend = backend; this.roots = roots; this.order = order ?? (_ => 1); service.Register(this); }
     internal IAudioContentApi Api(IManifest owner, Action? guard = null) => factory(new Owner(this, owner, roots(owner), order(owner), guard ?? (() => { })));
     internal void CloseAdmission() => service.BeginClose();
-    internal bool ReleaseOwner(string owner) => scopes.PrepareContributionsExit(owner, out _);
-    internal void RetryPending() => scopes.RetryPendingContributions();
     public void Dispose()
     {
-        if (!scopes.PrepareContributionsExit(ProviderId, out string error)) throw new InvalidOperationException(error);
         var result = service.TryClose(); if (!result.Released) throw new InvalidOperationException(result.Diagnostic);
     }
     public string ProviderId => AudioModule.ProviderId;
@@ -35,12 +31,12 @@ internal sealed class AudioModuleFixture : IRuntimeModuleContext, IDisposable
     public string ComponentDirectory => Path.GetTempPath();
     public string CacheDirectory { get; } = Path.Combine(Path.GetTempPath(), "dtmapi-module-fixture-" + Guid.NewGuid().ToString("N"));
     internal string StreamingDirectory => Path.Combine(CacheDirectory, "v1", "wwise2023.1.16-v150-pcm16");
+    public void ReportErrorOnce(string owner, string message, string details) { }
     public void AuthorizePatches(Action install) => install();
     public T ReadConfig<T>() where T : new() => new T();
     public void RegisterApi<T>(Func<IRuntimeModuleOwnerContext, T> create) where T : class
         => factory = owner => (IAudioContentApi)(object)create(owner);
     public T CreateBackend<T>(string component, params object[] arguments) where T : class => (T)(object)backend();
-    public void PublishStatus(string status, string detail) { }
     private sealed class Owner : IRuntimeModuleOwnerContext
     {
         private readonly AudioModuleFixture host;
@@ -50,14 +46,13 @@ internal sealed class AudioModuleFixture : IRuntimeModuleContext, IDisposable
         public IManifest Manifest { get; }
         public int LoadOrder { get; }
         public int OfficialOrder { get; }
-        public IModResourceHelper Resources { get; }
-        public IOwnerFileHelper Files { get; }
+        public IPackageResourceReader Resources { get; }
+        public IPackageTextReader Files { get; }
         public void Guard() => guard();
         public PackageResourceReference Reference(string key) => ((ModResourceService)Resources).BackgroundReference(key, Manifest.UniqueID);
         public T? GetApi<T>(string provider) where T : class => throw new NotSupportedException();
-        public bool HasRequiredDependency(string provider) => false;
         public void Report(string section, string message) { }
-        public IRuntimeContribution CreateContribution(string id) => host.scopes.CreateContribution(Manifest.UniqueID, id, Guard);
+        public IRuntimeContribution CreateContribution(string id) => new ContributionScope(Manifest.UniqueID, id, Guard);
     }
     private sealed class SilentMonitor : IMonitor
     {

@@ -19,7 +19,6 @@ namespace Yuuka.DTMAPI.AutoFishing
         private readonly FishingMotion motion = new FishingMotion();
         private AutoFishingConfig config;
         private BodyController? body;
-        private FishingPhase lastPhase;
         private bool inputActive;
         private FishingInput input;
         private int completed;
@@ -72,7 +71,7 @@ namespace Yuuka.DTMAPI.AutoFishing
         private static HarmonyMethod? Method(string? name) => name == null ? null : new HarmonyMethod(typeof(NativeFishing), name);
         private bool Owns(AgentStateBase state) => loop.Enabled && body != null && ReferenceEquals(StateBody(state), body);
         private bool Owns(FishingGameScrollBar game) => loop.Enabled && body != null &&
-            ReferenceEquals(BattleGame(body.StateManager.GetState<AgentStateFishingBattle>()), game);
+            body.StateManager.GetState<AgentStateFishingBattle>() is AgentStateFishingBattle battle && ReferenceEquals(BattleGame(battle), game);
 
         internal static FishingPhase Phase(AgentStateBase? state)
         {
@@ -86,22 +85,21 @@ namespace Yuuka.DTMAPI.AutoFishing
 
         public void Toggle()
         {
-            if (loop.Enabled) { Stop("hotkey"); return; }
+            if (loop.Enabled) { Stop("按下快捷键"); return; }
             try
             {
                 body = DolocAPI.agent;
                 if (body == null || body.Pause) return;
                 var phase = Phase(body.StateManager.current);
                 if (phase == FishingPhase.Other || (phase == FishingPhase.Idle && !(DolocAPI.SelectedItem is ItemFishingRod)))
-                { monitor.Log("AutoFishing: select a fishing rod and stand facing water."); body = null; return; }
+                { monitor.Log("请选中鱼竿并面向水面。"); body = null; return; }
                 loop.Enable(phase, Time.time);
-                lastPhase = phase;
                 notes.Reset();
                 motion.Bind(body);
-                monitor.Log("AutoFishing enabled; charge=" + config.CastChargeRatio + "; instant=" + config.InstantBite + "; skip=" + config.SkipMiniGame + "; fast=" + config.FastAnimations + "; multiplier=" + config.AnimationMultiplier);
+                monitor.Log("自动钓鱼已开启。");
                 Tick();
             }
-            catch (Exception ex) { Fault(ex); }
+            catch (Exception ex) { Fault(nameof(Toggle), ex); }
         }
 
         public void Tick()
@@ -109,24 +107,19 @@ namespace Yuuka.DTMAPI.AutoFishing
             if (!loop.Enabled) return;
             try
             {
-                if (body == null || !ReferenceEquals(body, DolocAPI.agent)) { Stop("native-player-changed"); return; }
+                if (body == null || !ReferenceEquals(body, DolocAPI.agent)) { Stop("玩家已切换"); return; }
                 var phase = Phase(body.StateManager.current);
                 bool cast = loop.Observe(phase, Time.time);
-                if (!loop.Enabled) { Stop("native-interruption:" + phase); return; }
-                if (phase != lastPhase)
-                {
-                    monitor.Log("AutoFishing phase=" + phase, LogLevel.Debug);
-                    lastPhase = phase;
-                }
+                if (!loop.Enabled) { Stop("钓鱼状态中断：" + phase); return; }
                 motion.Apply(phase, config.FastAnimations ? config.AnimationMultiplier : 1f);
                 if (!cast || body.Pause) return;
-                if (!(DolocAPI.SelectedItem is ItemFishingRod rod)) { Stop("rod-no-longer-selected"); return; }
+                if (!(DolocAPI.SelectedItem is ItemFishingRod rod)) { Stop("已切换手持物品"); return; }
                 body.UseFishRod(rod);
-                if (!(body.StateManager.current is AgentStateFishingReady)) { Stop("native-cast-declined"); return; }
+                if (!(body.StateManager.current is AgentStateFishingReady)) { Stop("游戏未接受抛竿"); return; }
                 loop.Started();
                 motion.Apply(FishingPhase.Ready, config.FastAnimations ? config.AnimationMultiplier : 1f);
             }
-            catch (Exception ex) { Fault(ex); }
+            catch (Exception ex) { Fault(nameof(Tick), ex); }
         }
 
         public void Stop(string reason)
@@ -135,53 +128,73 @@ namespace Yuuka.DTMAPI.AutoFishing
             loop.Stop(); inputActive = false; input = default; notes.Reset();
             body = null;
             motion.Restore();
-            if (hadBody) monitor.Log("AutoFishing disabled; reason=" + reason + "; completed=" + completed);
+            if (hadBody) monitor.Log("自动钓鱼已停止：" + reason + "，共完成 " + completed + " 次。");
         }
-        private void Fault(Exception error)
+        private void Fault(string callback, Exception error)
         {
-            try { Stop("error"); }
-            catch (Exception cleanup) { monitor.Log("AutoFishing restoration still pending: " + cleanup, LogLevel.Error); }
-            monitor.Log("AutoFishing stopped: " + error, LogLevel.Error);
+            try { Stop("回调失败"); }
+            catch (Exception cleanup) { monitor.LogOnce(nameof(Stop), "停止自动钓鱼时还原失败：" + cleanup, LogLevel.Error); }
+            monitor.LogOnce(callback, callback + " 回调失败：" + error, LogLevel.Error);
         }
         public void Dispose()
         {
-            try { Cleanup.Run(() => Stop("owner-disposed"), harmony.UnpatchSelf, motion.Dispose); }
+            try { Cleanup.Run(() => Stop("Mod 已退出"), harmony.UnpatchSelf, motion.Dispose); }
             finally { if (ReferenceEquals(instance, this)) instance = null; }
         }
 
         private static void ReadyInput(AgentStateFishingReady __instance)
         {
-            var self = instance;
-            if (self == null || !self.Owns(__instance)) return;
-            self.inputActive = true;
-            self.input = new FishingInput(false, Charge(__instance).Progress < self.config.CastChargeRatio);
+            try
+            {
+                var self = instance;
+                if (self == null || !self.Owns(__instance)) return;
+                self.inputActive = true;
+                self.input = new FishingInput(false, Charge(__instance).Progress < self.config.CastChargeRatio);
+            }
+            catch (Exception ex) { instance?.Fault(nameof(ReadyInput), ex); }
         }
         private static void WaitInput(AgentStateFishingWait __instance)
         {
-            var self = instance;
-            if (self == null || !self.Owns(__instance)) return;
-            self.inputActive = true;
-            self.input = new FishingInput(!__instance.IsWaitNow, false);
+            try
+            {
+                var self = instance;
+                if (self == null || !self.Owns(__instance)) return;
+                self.inputActive = true;
+                self.input = new FishingInput(!__instance.IsWaitNow, false);
+            }
+            catch (Exception ex) { instance?.Fault(nameof(WaitInput), ex); }
         }
         private static void WaitResult(AgentStateFishingWait __instance, AgentStateBase __result)
         {
-            var self = instance;
-            // This condition is meaningful only after native NextState actually chose Pull.
-            if (self != null && self.Owns(__instance) && __result is AgentStateFishingPull && self.body!.Status.MoveModifier.inputMultiplier != 0f)
-                self.Stop("native-wait-movement");
+            try
+            {
+                var self = instance;
+                // This condition is meaningful only after native NextState actually chose Pull.
+                if (self != null && self.Owns(__instance) && __result is AgentStateFishingPull && self.body!.Status.MoveModifier.inputMultiplier != 0f)
+                    self.Stop("玩家正在移动");
+            }
+            catch (Exception ex) { instance?.Fault(nameof(WaitResult), ex); }
         }
         private static void WaitTick(AgentStateFishingWait __instance)
         {
-            var self = instance;
-            if (self == null || !self.Owns(__instance) || !self.config.InstantBite || !__instance.IsWaitNow) return;
-            BiteTimer(__instance).SetInterval(0f);
-            BiteChance(__instance) = 1f;
+            try
+            {
+                var self = instance;
+                if (self == null || !self.Owns(__instance) || !self.config.InstantBite || !__instance.IsWaitNow) return;
+                BiteTimer(__instance).SetInterval(0f);
+                BiteChance(__instance) = 1f;
+            }
+            catch (Exception ex) { instance?.Fault(nameof(WaitTick), ex); }
         }
         private static void WaitTickResult(AgentStateFishingWait __instance)
         {
-            var self = instance;
-            if (self != null && self.Owns(__instance) && !ReferenceEquals(self.body!.StateManager.current, __instance))
-                self.Stop("native-wait-physical-interruption");
+            try
+            {
+                var self = instance;
+                if (self != null && self.Owns(__instance) && !ReferenceEquals(self.body!.StateManager.current, __instance))
+                    self.Stop("等待咬钩时中断");
+            }
+            catch (Exception ex) { instance?.Fault(nameof(WaitTickResult), ex); }
         }
         private static void MiniStarted(FishingGameScrollBar __instance)
         {
@@ -190,30 +203,34 @@ namespace Yuuka.DTMAPI.AutoFishing
         }
         private static bool MiniInput(FishingGameScrollBar __instance)
         {
-            var self = instance;
-            if (self == null || !self.Owns(__instance) || !__instance.IsValid) return true;
-            if (self.config.SkipMiniGame)
+            try
             {
-                // StartGame and native rod-level RollFish already ran; never manufacture a fish.
-                if (__instance.CurrentGameStatus == FishingGameController.GameStatus.Running)
-                    GameStatus(__instance) = FishingGameController.GameStatus.Success;
-                return false;
+                var self = instance;
+                if (self == null || !self.Owns(__instance) || !__instance.IsValid) return true;
+                if (self.config.SkipMiniGame)
+                {
+                    // StartGame and native rod-level RollFish already ran; never manufacture a fish.
+                    if (__instance.CurrentGameStatus == FishingGameController.GameStatus.Running)
+                        GameStatus(__instance) = FishingGameController.GameStatus.Success;
+                    return false;
+                }
+                float time = Time.time - StartTime(__instance);
+                var spawner = Spawner(__instance);
+                self.inputActive = true;
+                self.input = default;
+                if (time < spawner.delayTime) return true;
+                var note = CurrentNote(__instance);
+                if (note == null || time > note.endTime) note = spawner.GetNote(NoteIndex(__instance));
+                if (note != null)
+                    self.input = self.notes.Read((NoteKind)note.noteType, note.index, time, note.startTime, note.endTime);
+                return true;
             }
-            float time = Time.time - StartTime(__instance);
-            var spawner = Spawner(__instance);
-            self.inputActive = true;
-            self.input = default;
-            if (time < spawner.delayTime) return true;
-            var note = CurrentNote(__instance);
-            if (note == null || time > note.endTime) note = spawner.GetNote(NoteIndex(__instance));
-            if (note != null)
-                self.input = self.notes.Read((NoteKind)note.noteType, note.index, time, note.startTime, note.endTime);
-            return true;
+            catch (Exception ex) { instance?.Fault(nameof(MiniInput), ex); return true; }
         }
         private static Exception? EndInput(Exception? __exception)
         {
             var self = instance;
-            if (self != null) { self.inputActive = false; self.input = default; if (__exception != null) self.Fault(__exception); }
+            if (self != null) { self.inputActive = false; self.input = default;  }
             return __exception;
         }
         private static bool ReadPress(ref bool __result)
@@ -228,11 +245,15 @@ namespace Yuuka.DTMAPI.AutoFishing
         }
         private static void PullEntered(AgentStateFishingPull __instance)
         {
-            var self = instance;
-            if (self == null || !self.Owns(__instance)) return;
-            float rate = self.config.FastAnimations ? self.config.AnimationMultiplier : 1f;
-            PullDuration(__instance) /= rate;
-            self.motion.Apply(FishingPhase.Pull, rate);
+            try
+            {
+                var self = instance;
+                if (self == null || !self.Owns(__instance)) return;
+                float rate = self.config.FastAnimations ? self.config.AnimationMultiplier : 1f;
+                PullDuration(__instance) /= rate;
+                self.motion.Apply(FishingPhase.Pull, rate);
+            }
+            catch (Exception ex) { instance?.Fault(nameof(PullEntered), ex); }
         }
         private static void PullResult(AgentStateFishingPull __instance, AgentStateBase __result)
         {
@@ -240,7 +261,6 @@ namespace Yuuka.DTMAPI.AutoFishing
             if (self == null || !self.Owns(__instance) || !(__result is AgentStateIdle)) return;
             self.completed++;
             self.loop.Completed(Time.time);
-            self.monitor.Log("AutoFishing native-settlement=" + self.completed + "; failed=" + __instance.IsFailed + "; fish=" + (self.body!.FishingCache.FishProto?.Id ?? "none"));
         }
         private static void CastResult(AgentStateFishingCast __instance, AgentStateBase __result)
         {
@@ -248,10 +268,15 @@ namespace Yuuka.DTMAPI.AutoFishing
             if (self != null && self.Owns(__instance) && __result is AgentStateIdle)
             {
                 self.loop.Completed(Time.time);
-                self.monitor.Log("AutoFishing native-cast-missed-water; ordinary retry.", LogLevel.Debug);
             }
         }
-        private static void Broken() => instance?.Stop("native-BreakFishing");
+        private static void Broken() {
+            try
+            {
+                instance?.Stop("游戏结束钓鱼");
+            }
+            catch (Exception ex) { instance?.Fault(nameof(Broken), ex); }
+        }
         private static void StateUpdated(AgentStateBase __instance)
         {
             var self = instance;

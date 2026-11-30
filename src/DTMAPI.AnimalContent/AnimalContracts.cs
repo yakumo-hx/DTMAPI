@@ -1,7 +1,6 @@
 using System;
 using DTMAPI.AudioContent;
 
-[assembly: DTMAPI.Abstractions.DtmApiStatus(DTMAPI.Abstractions.DtmApiStatus.Experimental)]
 
 namespace DTMAPI.AnimalContent
 {

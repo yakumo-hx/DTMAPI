@@ -47,6 +47,7 @@ internal static class StreamingChecks
         check(new[] { typeof(PackageResourceMetadata), typeof(PackageResourceReference), typeof(PackageResourceReadLease) }.All(t =>
             t.IsSealed && t.GetConstructors().Length == 0),
             "Only Core can construct these sealed resource types.");
+        CheckBankFailures(root, check);
         var logs = new List<string>(); string sourceRoot = Path.Combine(root, "source");
         Wav(Path.Combine(sourceRoot, "long.wav"), 17280000);
         int main = Environment.CurrentManagedThreadId; bool pack = true, host = true;
@@ -64,7 +65,7 @@ internal static class StreamingChecks
             throws(() => lease.Read(new byte[65537], 0, 65537), "Worker reads are capped at 64 KiB.");
         }
         string cacheRoot = Path.Combine(root, "production-cache");
-        var driver = new FileDriver(); var engine = new AudioEngine(driver, new HashSet<uint>(), logs.Add); engine.ConfigureStreaming(cacheRoot);
+        var driver = new FileDriver(); var engine = AudioTestEngine.Create(driver, logs.Add); engine.ConfigureStreaming(cacheRoot);
         var source = new DiskSource(reference);
         var registration = engine.Register("Actual.Owner", 2, input, _ => source, Guard); engine.Tick(true);
         check(driver.Submitted.Count == 0 && engine.Snapshot("Actual.Owner").PreparationWorkerCount == 0 && engine.Snapshot("Actual.Owner").FilePinCount == 0,
@@ -86,27 +87,22 @@ internal static class StreamingChecks
             "The newly Ready contribution shares the original Bank; releasing it retains its live sibling's sole native pin.");
         var voice = engine.TryPlayMusic("PLAY_BGM_23", _ => { }, () => { }, out _)!;
         check(voice != null && driver.Posts == 1 && engine.Snapshot("Actual.Owner").LoadedBankBytes < 4096 && source.Reads == 0, "A later real request posts the small Bank; long media never calls whole-array ReadBytes.");
-        long coldCharge = engine.Snapshot("Actual.Owner").CacheBytes;
         var recordTimes = Directory.GetFiles(cacheRoot, "*", SearchOption.AllDirectories).Where(p => p.EndsWith(".wem") || p.EndsWith(".bnk")).ToDictionary(p => p, File.GetLastWriteTimeUtc);
-        string legacyMusicPrefix = "dtmapi.audio.prepared." + StreamingCache.Key(metadata) + ".stream:9:0::finite";
-        check(Directory.GetFiles(cacheRoot, "*.bnk", SearchOption.AllDirectories).Single().EndsWith(WwisePcmBank.HashId(legacyMusicPrefix + ".bank") + ".bnk"),
-            "Unchanged native Music layout retains its pre-migration Bank identity.");
         registration.Dispose(); check(voice!.Ended && driver.Unloaded.Single() == driver.Submitted.Single().Id, "Release unloads the returned/callback native ID, independently of authored BKHD ID.");
-        check(engine.Snapshot("Actual.Owner").CacheBytes == coldCharge && engine.Snapshot("Actual.Owner").OwnerCacheBytes == coldCharge && engine.Snapshot("Actual.Owner").FilePinCount == 0,
-            "Released registrations report persistent physical bytes separately from zero active file pins.");
+        check(engine.Snapshot("Actual.Owner").FilePinCount == 0, "Released registrations hold no file pins.");
         engine.Dispose();
         check(Directory.GetFiles(cacheRoot, "*.wem", SearchOption.AllDirectories).Length == 1, "Normal exit retains completed persistent media.");
-        var hotDriver = new FileDriver { Early = true }; using var hotEngine = new AudioEngine(hotDriver, new HashSet<uint>(), logs.Add); hotEngine.ConfigureStreaming(cacheRoot);
+        var hotDriver = new FileDriver { Early = true }; using var hotEngine = AudioTestEngine.Create(hotDriver, logs.Add); hotEngine.ConfigureStreaming(cacheRoot);
         var retuned = AudioValidation.CopyAndValidate(input); retuned.Events[0].VolumeDb = -24;
         using var hotRegistration = hotEngine.Register("Actual.Owner", 2, retuned, _ => source, Guard); hotEngine.Tick(true);
         hotEngine.TryPlayMusic("PLAY_BGM_23", _ => { }, () => { }, out _);
         Until(() => hotEngine.Tick(true), () => hotEngine.Snapshot("Actual.Owner").State == AudioPreparationState.Ready);
-        check(recordTimes.All(p => File.GetLastWriteTimeUtc(p.Key) == p.Value) && hotEngine.Snapshot("Actual.Owner").CacheBytes == coldCharge && logs.Any(l => l.Contains("cache=Hot")),
+        check(recordTimes.All(p => File.GetLastWriteTimeUtc(p.Key) == p.Value),
             "Changing only dB reuses persisted WEM and Bank without rewriting either file.");
         hotRegistration.Dispose();
 
         // Host loss after preparation starts, before main publishes.
-        var revokedDriver = new FileDriver(); using var revokedEngine = new AudioEngine(revokedDriver, new HashSet<uint>(), logs.Add);
+        var revokedDriver = new FileDriver(); using var revokedEngine = AudioTestEngine.Create(revokedDriver, logs.Add);
         revokedEngine.ConfigureStreaming(Path.Combine(root, "revoked-cache"));
         var revoked = revokedEngine.Register("Revoked.Owner", 2, input, _ => source, Guard); revokedEngine.Tick(true);
         revokedEngine.TryPlayMusic("PLAY_BGM_23", _ => { }, () => { }, out _); revokedEngine.Tick(true); host = false;
@@ -115,7 +111,7 @@ internal static class StreamingChecks
             "Revoked Host cannot publish or load a late worker result.");
         revoked.Dispose(); host = true;
 
-        var lateDriver = new FileDriver(); using var lateEngine = new AudioEngine(lateDriver, new HashSet<uint>(), logs.Add);
+        var lateDriver = new FileDriver(); using var lateEngine = AudioTestEngine.Create(lateDriver, logs.Add);
         lateEngine.ConfigureStreaming(Path.Combine(root, "late-cache"));
         var late = lateEngine.Register("Late.Owner", 2, input, _ => source, Guard); lateEngine.Tick(true);
         lateEngine.TryPlayMusic("PLAY_BGM_23", _ => { }, () => { }, out _);
@@ -136,8 +132,6 @@ internal static class StreamingChecks
         string retainedPath = Path.Combine(sharedRoot, "retained-file");
         using (var retained = File.Create(retainedPath)) retained.SetLength(512L * 1024 * 1024 + 1);
         var shared = new StreamingCache(sharedRoot, logs.Add);
-        check(shared.Bytes > 512L * 1024 * 1024 && shared.OwnerBytes("Owner.A") == 0,
-            "Unattributed retained files count once in total usage, not against every owner's usage.");
         StreamingCache.Job Start(string owner, string file)
         {
             var r = Reference(sharedSource, Guard, file + ".wav", owner + "/source1"); var m = r.Inspect(); string k = StreamingCache.Key(m);
@@ -146,16 +140,14 @@ internal static class StreamingChecks
         }
         void Complete(StreamingCache.Job job) { Until(() => { }, () => job.Done); shared.Finish(job, true); }
         var a = Start("Owner.A", "a"); Complete(a);
-        check(shared.OwnerBytes("Owner.A") > 60000 && shared.OwnerBytes("Owner.A") < 65000, "Preparation succeeds above the retired global quota and accounts for media, Bank, record and marker.");
-        long oneRecipe = shared.OwnerBytes("Owner.A");
+        check(a.Entry.Complete && File.Exists(a.Entry.Wem), "Preparation succeeds above the retired global quota.");
         DateTime decodedTime = File.GetLastWriteTimeUtc(a.Entry.Wem);
         var sameReference = Reference(sharedSource, Guard, "a.wav", "Owner.A/source1"); var sameMetadata = sameReference.Inspect(); string sameKey = StreamingCache.Key(sameMetadata);
         var extraRecipes = shared.Begin("Owner.A", sameReference, sameMetadata, WwisePcmBank.HashId(sameKey + ".two-recipes.bank"),
             new[] { new WwisePcmBank.Recipe(sameKey + ".one", WwisePcmBank.MusicParent), new WwisePcmBank.Recipe(sameKey + ".two", WwisePcmBank.MusicParent) });
         Complete(extraRecipes); extraRecipes.Pin.Dispose();
         check(File.GetLastWriteTimeUtc(a.Entry.Wem) == decodedTime, "A new Bank layout/recipe identity reuses completed decoded media without rewriting it.");
-        check(shared.OwnerBytes("Owner.A") - oneRecipe == 264 && a.Entry.Pins == 1,
-            "Two more event recipes add only the actual small Bank, sharing one WEM and retaining the existing native file pin.");
+        check(a.Entry.Pins == 1, "Two more event recipes share one WEM and retain the existing native file pin.");
         a.Pin.Dispose();
         var b = Start("Owner.A", "b"); Complete(b); b.Pin.Dispose();
         check(File.Exists(a.Entry.Wem) && File.Exists(b.Entry.Wem) && File.Exists(retainedPath),
@@ -166,7 +158,7 @@ internal static class StreamingChecks
         Wav(largePath, 60000, 256 * 1024 * 1024);
         long largeSourceBytes = new FileInfo(largePath).Length;
         var largeInput = AudioValidation.CopyAndValidate(input); largeInput.Resources[0].Path = "large.wav";
-        var largeDriver = new FileDriver { Early = true }; var largeEngine = new AudioEngine(largeDriver, new HashSet<uint>(), logs.Add);
+        var largeDriver = new FileDriver { Early = true }; var largeEngine = AudioTestEngine.Create(largeDriver, logs.Add);
         string largeCache = Path.Combine(root, "large-source-cache"); largeEngine.ConfigureStreaming(largeCache);
         using (var service = new AudioModuleFixture(() => largeEngine, _ => sharedSource))
         {
@@ -184,20 +176,52 @@ internal static class StreamingChecks
         File.Delete(largePath);
 
         string partRoot = Path.Combine(root, "part-cache"); var parts = new StreamingCache(partRoot, logs.Add);
-        var partMeta = reference.Inspect(); string partKey = StreamingCache.Key(partMeta);
+        var partMeta = reference.Inspect();
         var partJob = parts.Begin("Part.Owner", reference, partMeta, 12345, new[] { new WwisePcmBank.Recipe("part", WwisePcmBank.MusicParent) });
         Until(() => { }, () => partJob.Done);
         using (var locked = new FileStream(partJob.Entry.Wem + ".part", FileMode.Open, FileAccess.Read, FileShare.None))
         {
             throws(() => parts.Finish(partJob, false), "Cancelled preparation never publishes its completed worker file.");
             partJob.Pin.Dispose();
-            check(parts.Bytes >= 17280052 && !File.Exists(partJob.Entry.Marker), "Undeletable part is retained in real physical accounting without a completion marker.");
+            check(!File.Exists(partJob.Entry.Marker), "Cancelled preparation publishes no completion marker.");
+            if (OperatingSystem.IsWindows()) check(File.Exists(partJob.Entry.Wem + ".part"), "A locked part is retained for cleanup.");
         }
-        var recovered = new StreamingCache(partRoot, logs.Add);
-        check(recovered.Bytes == parts.Bytes && recovered.OwnerBytes("Part.Owner") >= 17280052, "Restart reconstructs incomplete physical charges and attribution.");
         File.WriteAllLines(Path.Combine(root, "streaming-trace.log"), logs);
-        return new { scope = "real Core resource lease/files, real streaming preparation/accounting, native doubles; no game acceptance", coldCharge,
+        return new { scope = "real Core resource lease/files, real streaming preparation, native doubles; no game acceptance",
             longSourceBytes = metadata.Length, paddedSourceBytes = largeSourceBytes, readsThroughReadBytes = source.Reads, sourceRoot, cacheRoot };
+    }
+    private static void CheckBankFailures(string root, Action<bool, string> check)
+    {
+        const string owner = "Bank.Owner";
+        string sourceRoot = Path.Combine(root, "banks");
+        Directory.CreateDirectory(sourceRoot);
+        var bank = new AudioResource { Key = "bank", Kind = AudioResourceKind.Bank, Path = "main.bnk", Dependencies = new[] { "one.bnk", "two.bnk" } };
+        foreach (string path in bank.Dependencies.Append(bank.Path))
+            File.WriteAllBytes(Path.Combine(sourceRoot, path), new byte[] { 1 });
+        var input = new AudioRegistration { Resources = new[] { bank }, Events = new[] { new AudioEvent { Key = "effect", Resource = bank.Key, BankEvent = "PLAY_EFFECT" } } };
+        var driver = new FileDriver();
+        var errors = new DTMAPI.Core.Diagnostics.DiagnosticsService(new RuntimePaths(root, root));
+        using var engine = new AudioEngine(driver, new HashSet<uint>(), errors.RecordErrorOnce, (_, _) => { });
+        engine.ConfigureStreaming(Path.Combine(root, "bank-failure-cache"));
+        using var registration = engine.Register(owner, 1, input, path => new DiskSource(Reference(sourceRoot, () => { }, path, owner)), () => { });
+        Until(() => engine.Tick(true), () => driver.Submitted.Count == 2);
+        foreach (var ticket in driver.Submitted)
+        {
+            ticket.Callback(new SoundBankReceipt(ticket.Id, false, "LoadFailed"));
+            engine.Tick(true);
+        }
+        check(registration.GetSnapshot().State == AudioPreparationState.Failed && errors.GetErrors().Count == 2 &&
+            bank.Dependencies.All(file => errors.GetErrors().Count(e => e.Owner == owner && e.Message.Contains(file)) == 1),
+            "Each failed dependency is attributed to its own package path even when callbacks arrive on different ticks.");
+        registration.RetryPreparation();
+        Until(() => engine.Tick(true), () => driver.Submitted.Count == 4);
+        driver.Complete();
+        Until(() => engine.Tick(true), () => driver.Submitted.Count == 5);
+        var main = driver.Submitted.Last();
+        main.Callback(new SoundBankReceipt(main.Id, false, "LoadFailed"));
+        engine.Tick(true);
+        check(errors.GetErrors().Count == 3 && errors.GetErrors().Last().Owner == owner && errors.GetErrors().Last().Message.Contains(bank.Path),
+            "The main Bank has a separate settings error under its source path.");
     }
     internal sealed class DiskSource : IAudioStreamingSourceReference
     {
@@ -205,8 +229,8 @@ internal static class StreamingChecks
         internal int Reads;
         public PackageResourceReference StreamingResource { get; }
         public string Key => "long.wav";
-        public OwnerDataResult<long> GetLength() => new(OwnerDataStatus.Found, StreamingResource.Inspect().Length);
-        public OwnerDataResult<byte[]> ReadBytes(int maximumBytes) { Reads++; throw new Exception("StreamingMustNotReadBytes"); }
+        public PackageFileResult<long> GetLength() => new(PackageFileStatus.Found, StreamingResource.Inspect().Length);
+        public PackageFileResult<byte[]> ReadBytes(int maximumBytes) { Reads++; throw new Exception("StreamingMustNotReadBytes"); }
     }
     internal sealed class FileDriver : IOwnedSoundBackend, IFileSoundBackend
     {

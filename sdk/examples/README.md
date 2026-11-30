@@ -1,10 +1,5 @@
-# Author SDK examples
+# 作者 SDK 示例
 
-These projects demonstrate ordinary Author SDK usage. They are examples, not products, QA fixtures,
-or publishable Workshop packages. Their Catalog role is `Example` and release eligibility is
-`NeverPublish`.
+[给旧配置里的字段改名](LegacyConfig/README.md)演示如何保留玩家的开关和倍率。[清理失败后重试](OwnedCleanup/README.md)演示如何再次执行失败的恢复动作。
 
-The source-only [OwnedCleanup](OwnedCleanup/README.md) and [LegacyConfig](LegacyConfig/README.md)
-examples use `dtmapi-author new` to generate a complete project and identity. Copy their entry
-source into the generated `src/ModEntry.cs`, then restore and pack. They demonstrate the existing
-platform services and do not ship a product or an independently maintained package manifest.
+这两个示例的源码在公开仓库的 `sdk/examples/` 下。按各自的说明用 SDK 新建工程，把示例中的两个 C# 文件复制到工程根目录，覆盖生成的 `ModEntry.cs`。运行 `dotnet build` 后，把生成的 `package` 目录部署到游戏。如果要分发 ZIP，用 `dtmapi-author pack` 压缩该目录。

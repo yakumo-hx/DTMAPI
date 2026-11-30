@@ -17,6 +17,12 @@ namespace DTMAPI.Internal.Authoring
         public bool Required { get; }
         public PackageVersionRange Range { get; }
         public bool LegacyOrderingOnly { get; set; }
+        public bool AcceptsVersion(string version)
+        {
+            if (LegacyOrderingOnly) return true;
+            var parsed = PackageSemanticVersion.ReadSemanticVersion(version, out _);
+            return parsed != null && Range.Contains(parsed);
+        }
     }
 
     internal sealed class PackageDependencyManifest
@@ -53,19 +59,10 @@ namespace DTMAPI.Internal.Authoring
     // Linked into the existing Runtime and tools. JSON and PE facts are data; no target code executes here.
     internal static class PackageDependencyContract
     {
-        public static PackageDependencyManifest? ReadManifest(byte[] bytes)
+        public static PackageDependencyManifest ReadManifest(Dictionary<string, XElement> fields)
         {
-            XElement root = ReadJson(bytes);
-            Dictionary<string, XElement> fields = Object(root);
             var dependencies = fields.TryGetValue("Dependencies", out var rows)
-                ? ReadDependencies(rows, manifest: true).ToList() : new List<PackageModDependency>();
-            if (fields.TryGetValue("ContentPackFor", out var binding))
-            {
-                string host = Id(Text(Required(Object(binding), "HostId")));
-                var existing = dependencies.FirstOrDefault(d => d.Id.Equals(host, StringComparison.OrdinalIgnoreCase));
-                if (existing == null) dependencies.Add(new PackageModDependency(host, true, new PackageVersionRange("0.0.0", null, true)) { LegacyOrderingOnly = true });
-                else if (!existing.Required) dependencies[dependencies.IndexOf(existing)] = new PackageModDependency(host, true, existing.Range) { LegacyOrderingOnly = existing.LegacyOrderingOnly };
-            }
+                ? ReadDependencies(rows) : new List<PackageModDependency>();
             return new PackageDependencyManifest
             {
                 OwnerId = Id(Text(Required(fields, "UniqueID"))),
@@ -91,19 +88,18 @@ namespace DTMAPI.Internal.Authoring
         public static string ComputeHash(byte[] bytes)
         { using (SHA256 sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant(); }
 
-        private static IReadOnlyList<PackageModDependency> ReadDependencies(XElement array, bool manifest)
+        private static IReadOnlyList<PackageModDependency> ReadDependencies(XElement array)
         {
             var result = new List<PackageModDependency>();
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (XElement item in Array(array))
             {
-                string idName = manifest ? "UniqueID" : "uniqueId", requiredName = manifest ? "Required" : "required", rangeName = manifest ? "VersionRange" : "versionRange";
                 var fields = Object(item);
-                string id = Id(Text(Required(fields, idName)));
+                string id = Id(Text(Required(fields, "UniqueID")));
                 if (!ids.Add(id)) Fail("dependency-id-duplicate", id);
-                bool required = fields.TryGetValue(requiredName, out var requiredField) ? Boolean(requiredField)
+                bool required = fields.TryGetValue("Required", out var requiredField) ? Boolean(requiredField)
                     : fields.TryGetValue("IsRequired", out var alias) ? Boolean(alias) : true;
-                if (fields.TryGetValue(rangeName, out var rangeField))
+                if (fields.TryGetValue("VersionRange", out var rangeField))
                 {
                     var range = Object(rangeField);
                     result.Add(new PackageModDependency(id, required, new PackageVersionRange(
@@ -128,7 +124,7 @@ namespace DTMAPI.Internal.Authoring
                     new XmlDictionaryReaderQuotas { MaxDepth = 32, MaxArrayLength = 2097152, MaxStringContentLength = 2097152 }, null))
                 {
                     if (reader.MoveToContent() != XmlNodeType.Element) Fail("dependency-json-invalid", "JSON document has no root value.");
-                    return XElement.Load(reader);
+                    return XElement.Load(reader, LoadOptions.PreserveWhitespace);
                 }
             }
             catch (Exception ex) when (ex is XmlException || ex is System.Runtime.Serialization.SerializationException)

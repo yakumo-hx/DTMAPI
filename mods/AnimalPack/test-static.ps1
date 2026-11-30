@@ -162,7 +162,6 @@ Assert-Equal $manifest.ManifestVersion 2 'manifest format'
 Assert-Equal $manifest.Type 'ContentPack' 'manifest type'
 Assert-True ($null -eq $manifest.PSObject.Properties['EntryDll']) 'content-pack manifest must omit EntryDll'
 Assert-Equal @($manifest.Dependencies).Count 0 'built-in module usage follows accepted content contributions'
-Assert-True ($null -eq $manifest.PSObject.Properties['ContentPackFor']) 'native content remains unbound'
 $brandingProperties = @($assetConfig.branding.PSObject.Properties)
 Assert-ExactSet @($brandingProperties.Name) @('largePreview', 'icon') 'branding asset roles'
 $brandingExpected = @{

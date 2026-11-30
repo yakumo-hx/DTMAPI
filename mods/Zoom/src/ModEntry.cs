@@ -1,65 +1,29 @@
 using System;
-using System.Collections.Generic;
 using DTMAPI.Abstractions;
 namespace DTMAPI.Zoom
 {
-    public sealed class ModEntry : DtmMod, IDisposable
+    public sealed class ModEntry : DtmMod
     {
         private IDtmHelper helper = null!;
         private ZoomConfig config = new ZoomConfig();
         private ZoomInputBindings bindings = null!;
         private ZoomNativeRuntime runtime = null!;
         private readonly IInputRegistration?[] registrations = new IInputRegistration?[4];
-        private bool subscribed, observing, disposed;
+        private bool observing;
         private Func<string, bool> pressed = _ => false, down = _ => false, released = _ => false;
         public override void Entry(IDtmHelper helper)
         {
-            this.helper = helper ?? throw new ArgumentNullException(nameof(helper));
+            this.helper = helper;
             pressed = helper.Input.WasPressed; down = helper.Input.IsDown; released = helper.Input.WasReleased;
-            runtime = new ZoomNativeRuntime(helper.Monitor, new ZoomHookInstaller(helper.Monitor));
+            runtime = new ZoomNativeRuntime(helper.Monitor);
+            ZoomCallbacks.Install(runtime);
             runtime.ObservationChanged += SetObservation;
-            try
-            {
-                config = (helper.ReadConfig<ZoomConfig>() ?? new ZoomConfig()).Copy();
-                runtime.Configure(config, "Entry");
-                RefreshBindings();
-                helper.Events.Input.KeybindPressed += OnKeybindPressed;
-                helper.Events.Save.SaveLoaded += OnSaveLoaded;
-                helper.Events.GameLoop.ReturnedToTitle += OnReturnedToTitle;
-                subscribed = true;
-                RegisterConfigMenu();
-                helper.Monitor.Log(T("mod.loaded", "DTMAPI Zoom loaded; use = / - to adjust the view.") + " owner=" + ZoomProductContract.HarmonyOwner);
-            }
-            catch (Exception failure)
-            {
-                try { Cleanup(ownerEnded: false); } catch (Exception cleanup) { throw new AggregateException(failure, cleanup); }
-                throw;
-            }
-        }
-        public void Dispose() => Cleanup(ownerEnded: true);
-        private void Cleanup(bool ownerEnded)
-        {
-            if (disposed) return;
-            var failures = new List<Exception>();
-            // Core has begun deactivation before IDisposable and owns event-root
-            // removal. Its helper cannot be called during that phase.
-            if (runtime != null) runtime.ObservationChanged -= SetObservation;
-            if (subscribed && !ownerEnded)
-            {
-                Try(() => helper.Events.Input.KeybindPressed -= OnKeybindPressed, failures);
-                Try(() => helper.Events.Save.SaveLoaded -= OnSaveLoaded, failures);
-                Try(() => helper.Events.GameLoop.ReturnedToTitle -= OnReturnedToTitle, failures);
-            }
-            if (!ownerEnded) Try(() => SetObservation(false), failures);
-            subscribed = false; observing = false;
-            for (int i = 0; i < registrations.Length; ++i)
-            {
-                int index = i;
-                Try(() => { registrations[index]?.Dispose(); registrations[index] = null; }, failures);
-            }
-            if (runtime != null) Try(() => runtime.DeactivateOwner("OwnerDeactivation"), failures);
-            if (failures.Count != 0) throw new AggregateException("Zoom owner cleanup remains retryable.", failures);
-            disposed = true;
+            config = helper.ReadConfig<ZoomConfig>();
+            ApplyConfig(config.Copy());
+            helper.Events.Input.KeybindPressed += OnKeybindPressed;
+            helper.Events.Save.SaveLoaded += OnSaveLoaded;
+            helper.Events.GameLoop.ReturnedToTitle += OnReturnedToTitle;
+            RegisterConfigMenu();
         }
         private void OnKeybindPressed(object sender, KeybindPressedEventArgs e)
         {
@@ -68,14 +32,14 @@ namespace DTMAPI.Zoom
             if (action < 0 || !string.Equals(e.KeybindId, ZoomInputBindings.Ids[action], StringComparison.OrdinalIgnoreCase)) return;
             switch (action)
             {
-                case 0: runtime.SetViewScale(config.MaxViewScale, "maximum key"); break;
-                case 1: runtime.ResetToVanilla("reset key"); break;
-                case 2: runtime.Step(1, "increase key"); break;
-                case 3: runtime.Step(-1, "decrease key"); break;
+                case 0: runtime.SetViewScale(config.MaxViewScale); break;
+                case 1: runtime.SetViewScale(1d); break;
+                case 2: runtime.Step(1); break;
+                case 3: runtime.Step(-1); break;
             }
         }
-        private void OnSaveLoaded(object sender, SaveLoadedEventArgs e) => runtime.ResetToVanilla("SaveLoaded");
-        private void OnReturnedToTitle(object sender, ReturnedToTitleEventArgs e) => runtime.ResetToVanilla("ReturnedToTitle");
+        private void OnSaveLoaded(object sender, SaveLoadedEventArgs e) => runtime.ResetToVanilla();
+        private void OnReturnedToTitle(object sender, ReturnedToTitleEventArgs e) => runtime.ResetToVanilla();
         private void OnUpdateTicked(object sender, UpdateTickedEventArgs e) => runtime.Tick();
         private void SetObservation(bool value)
         {
@@ -84,9 +48,9 @@ namespace DTMAPI.Zoom
             else helper.Events.GameLoop.UpdateTicked -= OnUpdateTicked;
             observing = value;
         }
-        private void RefreshBindings()
+        private void RefreshBindings(ZoomConfig applied)
         {
-            bindings = new ZoomInputBindings(config);
+            bindings = new ZoomInputBindings(applied);
             for (int i = 0; i < registrations.Length; ++i)
             {
                 if (registrations[i] == null) registrations[i] = helper.Input.RegisterKeybind(ZoomInputBindings.Ids[i], bindings.Values[i], DtmInputScope.Gameplay);
@@ -95,8 +59,14 @@ namespace DTMAPI.Zoom
         }
         private void SaveConfig()
         {
-            config = config.Copy(); helper.WriteConfig(config);
-            runtime.Configure(config, "config saved"); RefreshBindings();
+            var applied = config.Copy();
+            helper.WriteConfig(applied);
+            ApplyConfig(applied);
+        }
+        private void ApplyConfig(ZoomConfig applied)
+        {
+            runtime.Configure(applied);
+            RefreshBindings(applied);
         }
         private void ResetConfig() { config = new ZoomConfig(); }
         private void RegisterConfigMenu()
@@ -114,7 +84,5 @@ namespace DTMAPI.Zoom
             menu.AddKeybindOption(helper.ModManifest, () => T("config.resetKey.name", "Reset view key"), () => T("config.resetKey.tooltip", "Return to the original view."), () => config.ResetKey, v => config.ResetKey = v);
         }
         private string T(string key, string fallback) => helper.Translation.Get(key, fallback);
-        private static void Try(Action action, ICollection<Exception> failures)
-        { try { action(); } catch (Exception ex) { failures.Add(ex); } }
     }
 }

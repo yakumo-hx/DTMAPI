@@ -4,16 +4,16 @@ DTMAPI 让你给《多洛可小镇》写两种 Mod：用 C# 写的代码 Mod，�
 
 ## 写一个代码 Mod
 
-需要：Windows，.NET 8 SDK，装好 DTMAPI 0.7.5 的游戏。
+需要：Windows，.NET 8 SDK，装好 DTMAPI 0.7.7 的游戏。
 
-1. 下载 `DTMAPI-AuthorSdk-0.7.5.zip` 并解压。`dtmapi-author.exe` 是作者工具；`references/` 里是编译时引用的 DTMAPI 程序集。
-2. 新建工程：
+1. 下载 `DTMAPI-AuthorSdk-0.7.7.zip` 并解压。`dtmapi-author.exe` 是作者工具；`references/` 里是编译时引用的 DTMAPI 程序集。
+2. 在解压目录打开 PowerShell，新建工程：
 
    ```powershell
    .\dtmapi-author.exe new codemod D:\MyMods\Hello --id YourName.Hello
    ```
 
-   生成的工程已经引用好 `references/DTMAPI.Abstractions.dll`，入口在 `ModEntry.cs`。
+   生成的工程已经引用好 `references/DTMAPI.Abstractions.dll`，入口在 `ModEntry.cs`。工程里的 `AGENTS.md` 是给 AI 读的规则：用 Codex 这类工具写 Mod 时它会自己读，用聊天 AI 时把它整份贴过去。内容同[用 AI 写 DTMAPI Mod](AI-RULES.md)。
 3. 编译：`dotnet build D:\MyMods\Hello`。编译出的 DLL 会复制到 `package/Content/DTMAPI/`。
 4. 关掉游戏，部署：
 
@@ -52,7 +52,7 @@ package/
   Content/DTMAPI/YourMod.dll   入口程序集
   lib/private/                 只给自己用的 DLL（可选）
   lib/shared/                  给依赖你的 Mod 用的 DLL（可选）
-  PackData/content.json        动物、怪物、声音内容（可选）
+  PackData/content.json        动物、声音内容（可选）
 ```
 
 `manifest.json`：
@@ -62,7 +62,7 @@ package/
   "ManifestVersion": 2,
   "UniqueID": "YourName.Hello",
   "Type": "CodeMod",
-  "MinimumDTMApiVersion": "0.7.5",
+  "MinimumDTMApiVersion": "0.7.7",
   "EntryDll": "Content/DTMAPI/YourName.Hello.dll",
   "EntryType": "DtmApiMod.ModEntry"
 }
@@ -107,12 +107,21 @@ package/
 ## 内容
 
 - [内容包](CONTENT-PACKS.md)：不写代码，只用 `PackData/content.json`。
-- [畜牧](ANIMAL-CONTENT.md)、[怪物](MONSTERS.md)、[音频](AUDIO-CONTENT.md)：三个内置内容模块。
-- [Content Host](CONTENT-HOSTS.md)：让别的 Mod 给你的代码 Mod 提供内容。
+- [畜牧](ANIMAL-CONTENT.md)、[音频](AUDIO-CONTENT.md)：两个内置内容模块。
 
 ## 其他
 
-- [API 状态](API-STATUS.md)：哪些接口稳定，哪些还会变。
-- [从 0.7.0 迁移](MIGRATION.md)
+- [API 兼容范围](API-STATUS.md)：支持哪些旧 Mod。
+- [迁移到 0.7.7](MIGRATION.md)
 - [工程和还原](PROJECTS-AND-RESTORE.md)、[平台服务](PLATFORM-SERVICES.md)、[弹窗](UI-MODAL-SESSIONS.md)、[反射](REFLECTION.md)
 - 从源码构建 SDK 和 Runtime，见 [build/README.md](../../build/README.md)。
+
+## 怎么写日志
+
+用 `helper.Monitor.Log` 写到游戏目录的 `DTMAPI/logs/latest.log`。平台会标上你的 Mod ID。写清正在做什么，涉及文件时写包内相对路径。
+
+- `Info` 记录加载完成、功能启停等状态变化。
+- `Warn` 说明哪个资源不可用，以及游戏接下来会怎么处理。
+- `Error` 记录失败的操作和完整异常。可能反复出错的回调用 `Monitor.LogOnce(nameof(回调方法), "回调失败：" + ex, LogLevel.Error)`，同一处只写第一次。
+
+直接使用平台日志即可，无需自己建日志文件或设置详细日志开关。

@@ -68,7 +68,6 @@ namespace DTMAPI.Core.Services
             internal bool Opening = true;
             internal string OwnerId { get; }
             internal DtmConfigDialog Dialog { get; }
-            internal bool IsChild => parentSequence.HasValue;
             internal Session(ConfigMenuDialogService service, string ownerId, DtmConfigDialog dialog, Action<string> callback, long? parentSequence)
             { this.service = service; OwnerId = ownerId; Dialog = dialog; this.callback = callback; this.parentSequence = parentSequence; }
             public bool IsOpen

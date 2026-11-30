@@ -5,10 +5,10 @@ namespace DTMAPI.UnitTests
 {
     internal static class ZoomProductTests
     {
-        internal static void RunAll() => PhysicalHarmonyFixtureCoversBothOrdersRollbackAndExactUnpatch();
+        internal static void RunAll() => CameraAndBackgroundFollowNativeRefresh();
         private static string FindRepositoryRoot() => Program.FindRepositoryRootForZoom();
         private static void Assert(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
-        private static void PhysicalHarmonyFixtureCoversBothOrdersRollbackAndExactUnpatch()
+        private static void CameraAndBackgroundFollowNativeRefresh()
         {
             string executable = Environment.GetEnvironmentVariable("ZOOM_HARMONY_FIXTURE") ??
                 Path.Combine(

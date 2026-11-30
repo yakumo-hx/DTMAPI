@@ -37,8 +37,7 @@ public sealed class HotLoadProbeMod : DtmMod
     {
         helper.ModRegistry.RegisterApi<IUnitProbeApi>(new UnitProbeApi(helper.ModManifest.UniqueID));
         helper.Events.GameLoop.UpdateTicked += (_, _) => { };
-        helper.Input.RegisterButton("F12");
-        helper.Config.RegisterMigration<HotLoadProbeConfig>(helper.ModManifest, _ => { });
+        helper.Input.RegisterKeybind("F12", "F12");
 
         string configPath = helper.Config.GetConfigPath(helper.ModManifest);
         string dir = Path.GetDirectoryName(configPath) ?? string.Empty;
@@ -62,10 +61,9 @@ public sealed class AtomicOwnerProbeMod : DtmMod, IDisposable
     public static int EntryCount;
     public static Action<IDtmHelper>? EntryObserved;
     public static int DisposeCount;
+    public static Action<string>? Disposed;
+    private string ownerId = "";
     public static int DisposeFailuresRemaining;
-    public static int PrepareFailuresRemaining;
-    public static string LastDeactivationReason = string.Empty;
-    public static string LastPrepareReason = string.Empty;
 
     public AtomicOwnerProbeMod()
     {
@@ -75,10 +73,10 @@ public sealed class AtomicOwnerProbeMod : DtmMod, IDisposable
     public override void Entry(IDtmHelper helper)
     {
         EntryCount++;
+        ownerId = helper.ModManifest.UniqueID;
         EntryObserved?.Invoke(helper);
         helper.Events.GameLoop.UpdateTicked += (_, _) => { };
-        helper.Input.RegisterButton("F12");
-        helper.Config.RegisterMigration<HotLoadProbeConfig>(helper.ModManifest, _ => { });
+        helper.Input.RegisterKeybind("F12", "F12");
         helper.ModRegistry.RegisterApi<IUnitProbeApi>(new UnitProbeApi(helper.ModManifest.UniqueID));
         helper.ModRegistry
             .GetApi<IAtomicCheckpointParticipantApi>(RuntimeCodeModProbeContracts.AtomicCheckpointParticipantProviderId)
@@ -94,6 +92,7 @@ public sealed class AtomicOwnerProbeMod : DtmMod, IDisposable
     public void Dispose()
     {
         DisposeCount++;
+        Disposed?.Invoke(ownerId);
         if (DisposeFailuresRemaining > 0)
         {
             DisposeFailuresRemaining--;
@@ -101,23 +100,7 @@ public sealed class AtomicOwnerProbeMod : DtmMod, IDisposable
         }
     }
 
-    internal void DtmApiDeactivateOwner(string reason)
-    {
-        LastDeactivationReason = reason ?? string.Empty;
-        Dispose();
-    }
 
-    internal void DtmApiPrepareOwnerDeactivation(
-        string reason)
-    {
-        LastPrepareReason = reason ?? string.Empty;
-        if (PrepareFailuresRemaining > 0)
-        {
-            PrepareFailuresRemaining--;
-            throw new InvalidOperationException(
-                "atomic-owner-prepare-probe");
-        }
-    }
 }
 
 public sealed class ThrowingEntryProbeMod : DtmMod
@@ -136,7 +119,7 @@ public sealed class ThrowAfterRegisterProbeMod : DtmMod
     {
         UpdateCalls = 0;
         helper.Events.GameLoop.UpdateTicked += (_, _) => UpdateCalls++;
-        helper.Input.RegisterButton("F11");
+        helper.Input.RegisterKeybind("F11", "F11");
         helper.ModRegistry.RegisterApi<IUnitProbeApi>(new UnitProbeApi(helper.ModManifest.UniqueID));
 
         IDtmConfigMenuApi? menu = helper.ModRegistry.GetApi<IDtmConfigMenuApi>("DTMAPI.ModConfigMenu");

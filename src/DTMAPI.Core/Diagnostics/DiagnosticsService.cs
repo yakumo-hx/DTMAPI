@@ -5,90 +5,71 @@ using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using DTMAPI.Abstractions;
 using DTMAPI.Core.Logging;
 using DTMAPI.Core.Runtime;
 
 namespace DTMAPI.Core.Diagnostics
 {
-    public sealed class DiagnosticsService : IDiagnosticsHelper
+    // 本次运行的错误，以及日志导出。错误同时写进日志；设置页的 Mod 列表按 Mod 读这里的错误。
+    public sealed class DiagnosticsService
     {
         private readonly RuntimePaths paths;
         // Mod logging can arrive from a background thread.
         private readonly object errorGate = new object();
         private readonly List<DtmErrorInfo> errors = new List<DtmErrorInfo>();
-        private readonly List<DtmWarningInfo> warnings = new List<DtmWarningInfo>();
-        private readonly Dictionary<string, HookStatusInfo> hooks = new Dictionary<string, HookStatusInfo>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, DtmFeatureStatusInfo> features = new Dictionary<string, DtmFeatureStatusInfo>(StringComparer.OrdinalIgnoreCase);
+        internal RuntimeLog? Log { get; set; }
 
         public DiagnosticsService(RuntimePaths paths)
         {
             this.paths = paths;
         }
 
-        internal IDiagnosticsHelper CreateOwnerBound(string ownerId, Action ensureRuntimeThread, Action ensureOwnerActive) =>
-            new OwnerBoundDiagnosticsHelper(this, ensureRuntimeThread, ensureOwnerActive);
-
         public string LatestLogPath { get; set; } = string.Empty;
-        public string LatestReportPath { get; private set; } = string.Empty;
 
-        public IReadOnlyList<IDtmErrorInfo> GetErrors()
+        public IReadOnlyList<DtmErrorInfo> GetErrors()
         {
             lock (errorGate)
                 return errors.ToArray();
         }
-        public IReadOnlyList<IDtmWarningInfo> GetWarnings()
-        {
-            return warnings.ToArray();
-        }
-        public IReadOnlyList<IHookStatusInfo> GetHookStatuses() => hooks.Values.OrderBy(hook => hook.HookId, StringComparer.OrdinalIgnoreCase).ToArray();
-        public IReadOnlyList<IDtmFeatureStatusInfo> GetFeatureStatuses() => features.Values.OrderBy(feature => feature.FeatureId, StringComparer.OrdinalIgnoreCase).ToArray();
-        public string GetLatestLogPath() => LatestLogPath;
+        public void RecordError(string owner, string message, string details) => RecordError(owner, message, details, string.Empty);
 
-        public string GetLatestReportPath()
+        internal void RecordError(string owner, string message, string details, string prefix)
         {
-            if (LatestReportPath.Length != 0)
-                return LatestReportPath;
-            string pointer = Path.Combine(paths.ReportsPath, "latest-report.txt");
-            return File.Exists(pointer) ? File.ReadAllText(pointer, Encoding.UTF8).Trim() : string.Empty;
+            RecordLoggedError(owner, message, details);
+            WriteError(owner, prefix + message, details);
         }
 
-        public void RecordError(string owner, string message, string details)
+        internal void RecordErrorOnce(string owner, string message, string details)
+        {
+            lock (errorGate)
+            {
+                if (errors.Any(error => error.Owner == owner && error.Message == message)) return;
+                errors.Add(new DtmErrorInfo(owner, message, details));
+            }
+            WriteError(owner, message, details);
+        }
+
+        private void WriteError(string owner, string message, string details) =>
+            Log?.Write(owner, message + (details.Length == 0 ? string.Empty : " " + details), LogLevel.Error, record: false);
+
+        internal void RecordLoggedError(string owner, string message, string details)
         {
             lock (errorGate)
                 errors.Add(new DtmErrorInfo(owner, message, details));
         }
+
         internal void ClearErrors(string owner)
         {
             lock (errorGate)
                 errors.RemoveAll(error => error.Owner.Equals(owner, StringComparison.OrdinalIgnoreCase));
         }
-        internal void RecordWarning(string owner, string message, string details)
-        {
-            warnings.Add(new DtmWarningInfo(owner, message, details));
-        }
 
-        public bool SetHookStatus(string hookId, string status, string source, string details)
-        {
-            if (hooks.TryGetValue(hookId, out HookStatusInfo existing) &&
-                existing.Status == status && existing.Source == source && existing.Details == details)
-                return false;
-            hooks[hookId] = new HookStatusInfo(hookId, status, source, details);
-            return true;
-        }
-
-        public void SetFeatureStatus(string featureId, string status, string lastOperation, bool success, int failureCount, string lastError, string details) =>
-            features[featureId] = new DtmFeatureStatusInfo(featureId, status, lastOperation, success, failureCount, lastError, details);
-
-        public string ExportLogs() => ExportLogs(string.Empty);
-
-        public string ExportLogs(string runtimeContextSummary)
+        public string ExportLogs()
         {
             Directory.CreateDirectory(paths.ReportsPath);
             string stamp = DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss");
             string zipPath = Path.Combine(paths.ReportsPath, $"dtmapi-report-{stamp}.zip");
-            LatestReportPath = zipPath;
             using (FileStream file = File.Create(zipPath))
             using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
             {
@@ -98,124 +79,13 @@ namespace DTMAPI.Core.Diagnostics
                 AddFileIfExists(archive, Path.Combine(paths.GamePath, "BepInEx", "LogOutput.log"), "BepInEx-LogOutput.log");
                 AddFileIfExists(archive, FindPlayerLogPath(), "Unity-Player.log");
                 AddFileIfExists(archive, FindPlayerPreviousLogPath(), "Unity-Player-prev.log");
-                AddFileIfExists(archive, Path.Combine(paths.DtmApiPath, "debug-console-last-give.txt"), "DTMAPI-state/debug-console-last-give.txt");
                 AddFileIfExists(archive, Path.Combine(paths.DtmApiPath, "install-state.json"), "install-state.json");
                 AddFileIfExists(archive, Path.Combine(paths.DtmApiPath, "release-manifest.json"), "release-manifest.json");
                 AddFiles(archive, paths.DtmApiPath, "install-state.failed-*.json", "DTMAPI-state");
                 AddFiles(archive, paths.DtmApiPath, "uninstall-state-*.json", "DTMAPI-state");
                 AddUnityCrashReports(archive);
-                if (!string.IsNullOrWhiteSpace(runtimeContextSummary))
-                    AddText(archive, "DTMAPI-runtime-context.txt", runtimeContextSummary);
-                AddText(archive, "dtmapi-summary.txt", BuildSummary(runtimeContextSummary));
             }
-            File.WriteAllText(Path.Combine(paths.ReportsPath, "latest-report.txt"), zipPath);
             return zipPath;
-        }
-
-        public void RecordEvidence(string caseId, string summary)
-        {
-            string safeCase = MakeSafeFileName(string.IsNullOrWhiteSpace(caseId) ? "CASE" : caseId);
-            string dir = Path.Combine(paths.EvidencePath, safeCase, DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss"));
-            Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir, "summary.txt"), summary);
-            if (File.Exists(LatestLogPath))
-                File.Copy(LatestLogPath, Path.Combine(dir, "DTMAPI-latest.log"), overwrite: true);
-        }
-
-        private sealed class OwnerBoundDiagnosticsHelper : IDiagnosticsHelper
-        {
-            private readonly DiagnosticsService inner;
-            private readonly Action ensureRuntimeThread;
-            private readonly Action ensureOwnerActive;
-
-            public OwnerBoundDiagnosticsHelper(DiagnosticsService inner, Action ensureRuntimeThread, Action ensureOwnerActive)
-            {
-                this.inner = inner;
-                this.ensureRuntimeThread = ensureRuntimeThread;
-                this.ensureOwnerActive = ensureOwnerActive;
-            }
-
-            public IReadOnlyList<IDtmErrorInfo> GetErrors() => inner.GetErrors();
-            public IReadOnlyList<IDtmWarningInfo> GetWarnings() => inner.GetWarnings();
-            public IReadOnlyList<IHookStatusInfo> GetHookStatuses() => inner.GetHookStatuses();
-            public string GetLatestLogPath() => inner.GetLatestLogPath();
-
-            public string ExportLogs()
-            {
-                ensureRuntimeThread();
-                ensureOwnerActive();
-                return inner.ExportLogs();
-            }
-
-            public void RecordEvidence(string caseId, string summary)
-            {
-                ensureRuntimeThread();
-                ensureOwnerActive();
-                inner.RecordEvidence(caseId, summary);
-            }
-        }
-
-        private string BuildSummary(string runtimeContextSummary)
-        {
-            IReadOnlyList<IDtmErrorInfo> currentErrors = GetErrors();
-            IReadOnlyList<IDtmWarningInfo> currentWarnings = GetWarnings();
-            return "DTMAPI diagnostic report" + Environment.NewLine +
-                "Generated: " + DateTimeOffset.Now + Environment.NewLine +
-                "Errors: " + currentErrors.Count + Environment.NewLine +
-                "Warnings: " + currentWarnings.Count + Environment.NewLine +
-                "Hooks: " + hooks.Count + Environment.NewLine +
-                "Features: " + features.Count + Environment.NewLine +
-                (string.IsNullOrWhiteSpace(runtimeContextSummary) ? string.Empty : "RuntimeContext: present; entry=DTMAPI-runtime-context.txt" + Environment.NewLine) +
-                BuildJsonStatus("InstallState", Path.Combine(paths.DtmApiPath, "install-state.json"), includeLegacyCounts: true) +
-                BuildJsonStatus("ReleaseManifest", Path.Combine(paths.DtmApiPath, "release-manifest.json"), includeLegacyCounts: false) +
-                "LatestLogPath: " + LatestLogPath + Environment.NewLine +
-                "LatestReportPath: " + LatestReportPath + Environment.NewLine +
-                string.Join(Environment.NewLine, GetHookStatuses().Select(hook => $"HOOK {hook.HookId}: {hook.Status} - {hook.Details}")) + Environment.NewLine +
-                string.Join(Environment.NewLine, GetFeatureStatuses().Select(feature => $"FEATURE {feature.FeatureId}: {feature.Status} lastOperation={feature.LastOperation} success={feature.Success} failureCount={feature.FailureCount} lastError={feature.LastError} details={feature.Details}")) + Environment.NewLine +
-                string.Join(Environment.NewLine, currentWarnings.Select(warning => $"WARNING {warning.Time:o} [{warning.Owner}] {warning.Message}: {warning.Details}")) + Environment.NewLine +
-                string.Join(Environment.NewLine, currentErrors.Select(error => $"ERROR {error.Time:o} [{error.Owner}] {error.Message}: {error.Details}"));
-        }
-
-        private static string BuildJsonStatus(string label, string path, bool includeLegacyCounts)
-        {
-            if (!File.Exists(path))
-                return label + ": missing" + Environment.NewLine;
-            try
-            {
-                string text = File.ReadAllText(path, Encoding.UTF8);
-                string version = ExtractJsonString(text, "DTMAPIVersion");
-                string binaryVersion = ExtractJsonString(text, "BinaryVersion");
-                string result = label + ": present" + Environment.NewLine + label + "Path: " + path + Environment.NewLine;
-                if (!string.IsNullOrWhiteSpace(version))
-                    result += label + "DTMAPIVersion: " + version + Environment.NewLine;
-                if (!string.IsNullOrWhiteSpace(binaryVersion))
-                    result += label + "BinaryVersion: " + binaryVersion + Environment.NewLine;
-                if (includeLegacyCounts)
-                {
-                    result += label + "LegacyMovedCount: " + CountJsonArrayObjects(text, "LegacyModsMoved") + Environment.NewLine;
-                    result += label + "LegacyDetectedCount: " + CountJsonArrayObjects(text, "LegacyDetections") + Environment.NewLine;
-                }
-                return result;
-            }
-            catch (Exception ex)
-            {
-                return label + ": read-error " + ex.GetType().Name + ": " + ex.Message + Environment.NewLine;
-            }
-        }
-
-        private static string ExtractJsonString(string json, string propertyName)
-        {
-            Match match = Regex.Match(json, "\"" + Regex.Escape(propertyName) + "\"\\s*:\\s*\"(?<value>[^\"]*)\"");
-            return match.Success ? match.Groups["value"].Value : string.Empty;
-        }
-
-        private static int CountJsonArrayObjects(string json, string propertyName)
-        {
-            Match match = Regex.Match(json, "\"" + Regex.Escape(propertyName) + "\"\\s*:\\s*\\[(?<value>.*?)\\]", RegexOptions.Singleline);
-            if (!match.Success)
-                return 0;
-
-            return Regex.Matches(match.Groups["value"].Value, "\\{").Count;
         }
 
         private static bool AddFileIfExists(ZipArchive archive, string path, string entryName)
@@ -423,6 +293,5 @@ namespace DTMAPI.Core.Diagnostics
                 value = value.Replace(c, '_');
             return value;
         }
-
     }
 }

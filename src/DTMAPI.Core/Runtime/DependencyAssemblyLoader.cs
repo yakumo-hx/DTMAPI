@@ -43,9 +43,7 @@ namespace DTMAPI.Core.Runtime
             foreach (var mod in selected.Where(m => m.OfficialEnabled && !providers.ContainsKey(m.Manifest.UniqueID)))
             {
                 var node = new PackagePlanInput { Id = mod.Manifest.UniqueID, OfficialPriority = mod.OfficialPriority < 0 ? (int?)null : mod.OfficialPriority,
-                    Dependencies = mod.Manifest.DependencyContract?.Dependencies ?? mod.Manifest.DependencyModels.Select(d =>
-                        new PackageModDependency(d.UniqueID, d.Required, new PackageVersionRange(string.IsNullOrEmpty(d.MinimumVersion) ? "0.0.0" : d.MinimumVersion, null, true))
-                        { LegacyOrderingOnly = string.IsNullOrEmpty(d.MinimumVersion) }).ToArray() };
+                    Dependencies = mod.Manifest.PackageDependencies };
                 node.Version = mod.Manifest.Version;
                 updatedNodes.Add(node.Id, node);
                 try
@@ -76,8 +74,7 @@ namespace DTMAPI.Core.Runtime
                 foreach (var pair in updatedNodes) nodes.Add(pair.Key, pair.Value);
                 Plan = plan;
             }
-            foreach (var item in Plan.Blocked) log("DependencyPlan blocked owner=" + item.Key + "; " + item.Value);
-            foreach (string warning in Plan.Warnings) log("DependencyPlan " + warning);
+            foreach (string warning in Plan.Warnings) log("依赖检查：" + warning);
         }
 
         private string? FindCandidate(string requester, string name)
@@ -189,7 +186,6 @@ namespace DTMAPI.Core.Runtime
             // The table lock never spans loading, logging or Mod code.
             Assembly assembly = Assembly.LoadFrom(package.Resolve(record));
             RecordBinding(owner, assembly);
-            log("DependencyAssembly bound name=" + assembly.GetName().Name + "; owner=" + owner + "; path=" + Location(assembly));
             return assembly;
         }
 

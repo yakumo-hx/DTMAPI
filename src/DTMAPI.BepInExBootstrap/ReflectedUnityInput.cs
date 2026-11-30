@@ -660,7 +660,7 @@ namespace DTMAPI.BepInExBootstrap
 
         public static bool TryGetPressedKey(out string key)
         {
-            if (GetKeyDown("Escape") || GetKeyDown("Backspace") || GetKeyDown("Delete"))
+            if (GetKeyDown("Backspace") || GetKeyDown("Delete"))
             {
                 key = "None";
                 return true;

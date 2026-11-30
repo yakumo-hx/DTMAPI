@@ -16,7 +16,6 @@ namespace DTMAPI.Core.Services
         private readonly Dictionary<Type, object> instances = new Dictionary<Type, object>();
         private readonly HashSet<Type> constructing = new HashSet<Type>();
         private bool closed;
-        private bool closing;
 
         internal OwnerServiceScope(Action ensureOwnerActive, Action ensureRuntimeThread,
             Func<Type, Action, object?> resolve)
@@ -43,7 +42,11 @@ namespace DTMAPI.Core.Services
             {
                 object? created = resolve(contract, EnsureActive);
                 if (created == null) { EnsureActive(); return null; }
-                // Retain resources before checking reentrant owner closure so cleanup can retry.
+                if (closed)
+                {
+                    (created as IDisposable)?.Dispose();
+                    throw new ObjectDisposedException(nameof(OwnerServiceScope));
+                }
                 instances.Add(contract, created);
                 if (!(created is TService)) throw new InvalidOperationException("Platform service factory returned the wrong contract: " + contract.FullName);
                 EnsureActive();
@@ -52,44 +55,26 @@ namespace DTMAPI.Core.Services
             finally { constructing.Remove(contract); }
         }
 
-        internal ModOwnerCleanupParticipantResult Close()
+        internal void Close()
         {
             ensureRuntimeThread();
+            if (closed) return;
             closed = true;
-            if (closing) return new ModOwnerCleanupParticipantResult(0, instances.Count, "Optional service cleanup already in progress.");
-            closing = true;
-            int removed = 0, failures = 0;
-            try
-            {
-                foreach (Type contract in instances.Keys.ToArray())
-                {
-                    try
-                    {
-                        (instances[contract] as IDisposable)?.Dispose();
-                        instances.Remove(contract);
-                        removed++;
-                    }
-                    catch { failures++; }
-                }
-            }
-            finally { closing = false; }
-            return new ModOwnerCleanupParticipantResult(removed, instances.Count + constructing.Count, failures,
-                "Optional service scope closed; failed disposals remain for owner cleanup retry.");
+            foreach (object service in instances.Values.Reverse())
+                (service as IDisposable)?.Dispose();
+            instances.Clear();
         }
+
     }
 
-    internal sealed class OwnerServiceManager : IModOwnerCleanupParticipant
+    internal sealed class OwnerServiceManager
     {
         private readonly PlatformRuntimeServices? platform;
-        private readonly ContentHostManager? contentHosts;
-        internal OwnerServiceManager(PlatformRuntimeServices? platform = null, ContentHostManager? contentHosts = null)
-        { this.platform = platform; this.contentHosts = contentHosts; }
+        internal OwnerServiceManager(PlatformRuntimeServices? platform = null)
+        { this.platform = platform; }
         private readonly Dictionary<string, OwnerServiceScope> scopes = new Dictionary<string, OwnerServiceScope>(StringComparer.OrdinalIgnoreCase);
-        public string ParticipantId => "Core.OptionalPlatformServices";
 
         internal OwnerServiceScope Create(string owner, Action ensureOwnerActive, Action ensureRuntimeThread,
-            string? packageRoot = null, string? globalDataRoot = null,
-            ConfigService? config = null, InputService? input = null, TranslationService? translation = null,
             Action? ensureReflectionOwnerAlive = null)
         {
             ensureRuntimeThread();
@@ -98,32 +83,18 @@ namespace DTMAPI.Core.Services
             var scope = new OwnerServiceScope(ensureOwnerActive, ensureRuntimeThread,
                 (contract, guard) => contract == typeof(IReflectionHelper) && ensureReflectionOwnerAlive != null
                     ? new Reflection.OwnerReflectionService(ensureReflectionOwnerAlive)
-                    : ResolvePlatformService(contract, guard, owner, packageRoot, globalDataRoot, config, input, translation));
+                    : platform?.Resolve(owner, contract));
             scopes.Add(owner, scope);
             return scope;
         }
 
-        // Fixed platform catalog. No registration, assignability, name matching or Mod API lookup.
-        private object? ResolvePlatformService(Type contract, Action ensureActive,
-            string owner, string? packageRoot, string? globalDataRoot, ConfigService? config, InputService? input, TranslationService? translation)
+        internal void RemoveOwner(string ownerId)
         {
-            if (contract == typeof(IOwnerFileHelper) && packageRoot != null) return new OwnerFileService(packageRoot, ensureActive);
-            if (contract == typeof(IModResourceHelper) && packageRoot != null) return new ModResourceService(packageRoot, ensureActive);
-            if (contract == typeof(IContentHostService)) return contentHosts?.CreateService(owner, ensureActive);
-            if (contract == typeof(IGlobalDataHelper) && globalDataRoot != null) return new GlobalDataService(owner, globalDataRoot, ensureActive);
-            if (contract == typeof(IVersionedConfigHelper)) return config?.CreateVersioned(owner, ensureActive);
-            if (contract == typeof(IDtmInputDiagnostics)) return input?.CreateDiagnostics(owner, ensureActive);
-            if (contract == typeof(IDtmTranslations)) return translation?.CreateOwnerBound(ensureActive);
-            return platform?.Resolve(owner, contract);
+            if (!scopes.TryGetValue(ownerId, out var scope)) return;
+            scopes.Remove(ownerId);
+            scope.Close();
         }
 
-        public ModOwnerCleanupParticipantResult RemoveOwner(string ownerId, ModOwnerCleanupReason reason)
-        {
-            if (!scopes.TryGetValue(ownerId, out OwnerServiceScope scope)) return new ModOwnerCleanupParticipantResult(0, "No optional service scope.");
-            ModOwnerCleanupParticipantResult result = scope.Close();
-            if (result.RemainingResources == 0) scopes.Remove(ownerId);
-            return result;
-        }
     }
 }
 

@@ -46,14 +46,12 @@ namespace DTMAPI.MoreSaves
         internal MoreSavesOperationResult Rename(MoreSavesArchive source, string input, Func<bool> current)
         {
             MoreSavesOperationResult Result(MoreSavesOperationStatus status, string detail = "") => new MoreSavesOperationResult(status, source.Index, detail);
-            bool Valid() => current() && host.OwnsStorage && host.CanRename && source.Availability == ArchiveAvailability.Ready &&
-                files.Stamp(host.PathFor(source.Index), out bool exists) == source.Identity && exists;
             string? temporary = null;
             bool acquired = false, attempted = false, committed = false;
             try
             {
                 if (!TryName(input, host.NameLimit, host.DefaultName, out string stored)) return Result(MoreSavesOperationStatus.InvalidName);
-                if (!Valid()) return Result(MoreSavesOperationStatus.Changed);
+                if (!current() || !host.CanRename || source.Availability != ArchiveAvailability.Ready) return Result(MoreSavesOperationStatus.Changed);
                 string path = Path.GetFullPath(host.PathFor(source.Index));
                 temporary = Path.GetFullPath(host.TempPathFor(source.Index));
                 string previous = Path.GetFullPath(host.PrevPathFor(source.Index, 0));
@@ -65,27 +63,23 @@ namespace DTMAPI.MoreSaves
                 string original, encoded;
                 using (Stream sourceStream = files.OpenSource(path))
                 {
+                    if (files.Stamp(path, out _) != source.Identity) return Result(MoreSavesOperationStatus.Changed);
                     using (var reader = new StreamReader(sourceStream, Encoding.UTF8, true, 4096, true)) original = host.Decode(reader.ReadToEnd());
-                    if (!Valid()) return Result(MoreSavesOperationStatus.Changed);
                     encoded = host.EncodeDocument(MoreSavesArchiveDocument.WithName(original, stored));
                     MoreSavesArchiveDocument.AssertRename(original, host.Decode(encoded), stored);
                     files.WriteTemporary(temporary, encoded, () => acquired = true);
-                    if (!Valid()) return Result(MoreSavesOperationStatus.Changed);
                 }
                 // Native SaveGame's exact same-slot rotation and atomic replace; never serialize a live archive handle.
-                if (!Valid()) return Result(MoreSavesOperationStatus.Changed);
                 host.ScrollBackups(source.Index);
-                if (!Valid()) return Result(MoreSavesOperationStatus.Changed, "Native previous files may already have rotated.");
+                if (files.Stamp(path, out _) != source.Identity) return Result(MoreSavesOperationStatus.Changed, "Native previous files may already have rotated.");
                 attempted = true;
                 files.ReplaceCurrent(temporary, path, previous);
                 committed = true;
                 acquired = false;
-                string written = files.Stamp(path, out bool exists);
                 string expectedPrevious = previous + source.Identity.Substring(path.Length);
                 MoreSavesArchive summary = host.Read(source.Index);
-                if (!exists || files.Stamp(previous, out bool prevExists) != expectedPrevious || !prevExists ||
-                    summary.Availability != ArchiveAvailability.Ready || summary.Identity != files.Stamp(path, out _) || host.SummaryName(summary) != stored ||
-                    files.Stamp(path, out _) != written || !current() || !host.OwnsStorage || !host.CanRename)
+                if (files.Stamp(previous, out _) != expectedPrevious ||
+                    summary.Availability != ArchiveAvailability.Ready || host.SummaryName(summary) != stored)
                     return Result(MoreSavesOperationStatus.CommittedUnverified);
                 return new MoreSavesOperationResult(MoreSavesOperationStatus.Success, source.Index, verifiedArchive: summary);
             }

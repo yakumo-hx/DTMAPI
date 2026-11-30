@@ -7,24 +7,22 @@ namespace DTMAPI.MultiPlatformInstaller;
 
 internal sealed class UninstallCleanup
 {
-    private static readonly string[] ScratchPrefixes =
+    internal static readonly string[] ScratchPrefixes =
     {
         ".dtmapi-runtime-install-", ".dtmapi-multiplatform-install-",
         ".dtmapi-multiplatform-genesis-", ".dtmapi-multiplatform-bepinex-source-"
     };
     private readonly string _game;
-    private readonly string _equipment;
-    private readonly InstallerLog _log;
+    private readonly string _config;
     public List<string> Problems { get; } = new();
     public List<string> OtherPlugins { get; } = new();
-    public bool PreservedEquipment { get; private set; }
+    public bool KeptConfig { get; private set; }
     public int Removed { get; private set; }
 
-    public UninstallCleanup(string game, InstallerLog log)
+    public UninstallCleanup(string game)
     {
-        _game = FileSystemSafety.NormalizeRoot(game);
-        _equipment = Path.Combine(_game, "DTMAPI", "config", "protected-items", "equipment-slots");
-        _log = log;
+        _game = Path.GetFullPath(game);
+        _config = Path.Combine(_game, "DTMAPI", "config");
     }
 
     public void Execute()
@@ -66,7 +64,7 @@ internal sealed class UninstallCleanup
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            Problem(directory, ex);
+            Problems.Add(directory + " | " + InstallerText.SystemMessage(ex));
             return Array.Empty<string>();
         }
     }
@@ -76,11 +74,11 @@ internal sealed class UninstallCleanup
         try
         {
             FileSystemSafety.AssertNoLinksOnExistingPath(_game, path);
-            if (!FileSystemSafety.EntryExistsIncludingLink(path)) return;
-            if (string.Equals(path, _equipment, FileSystemSafety.PathComparison))
+            if (!(File.Exists(path) || Directory.Exists(path))) return;
+            // Mod 的设置是玩家的，卸载不删。
+            if (string.Equals(path, _config, FileSystemSafety.PathComparison))
             {
-                PreservedEquipment = true;
-                _log.Write("保留了旧装备文件：" + path);
+                KeptConfig = true;
                 return;
             }
             if (Directory.Exists(path))
@@ -95,18 +93,10 @@ internal sealed class UninstallCleanup
                 File.Delete(path);
             }
             Removed++;
-            _log.Write("已删除：" + path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            Problem(path, ex);
+            Problems.Add(path + " | " + InstallerText.SystemMessage(ex));
         }
-    }
-
-    private void Problem(string path, Exception error)
-    {
-        string detail = path + " | " + error.Message;
-        Problems.Add(detail);
-        _log.Write("未删除：" + detail);
     }
 }

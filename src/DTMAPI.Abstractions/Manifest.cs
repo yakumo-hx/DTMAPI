@@ -2,7 +2,6 @@ using System.Collections.Generic;
 
 namespace DTMAPI.Abstractions
 {
-    [DtmApiStatus(DtmApiStatus.Stable, Since = "0.1.0")]
     public interface IManifest
     {
         string Name { get; }
@@ -19,7 +18,6 @@ namespace DTMAPI.Abstractions
         IReadOnlyList<string> UpdateKeys { get; }
     }
 
-    [DtmApiStatus(DtmApiStatus.Stable, Since = "0.1.0")]
     public interface IManifestDependency
     {
         string UniqueID { get; }

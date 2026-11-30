@@ -7,6 +7,7 @@ if(($IncludeToolchain -or $IncludeAnalyzer) -and -not $ReleasePackage){throw 'Di
 if(-not $OutputRoot){$OutputRoot=Join-Path $sdkRepo $(if($ReleasePackage){'dist/author-sdk'}else{'.tools/author-sdk'})}
 $OutputRoot=[IO.Path]::GetFullPath($OutputRoot)
 $sdkProject=Join-Path $sdkRepo 'src/DTMAPI.AuthorSdk/DTMAPI.AuthorSdk.csproj'
+$sdkVersion=[string]([xml](Get-Content -Raw -LiteralPath "$PSScriptRoot/dtmapi-runtime-version.props")).Project.PropertyGroup.DtmApiReleaseVersion
 function Update-AuthorSdkDocumentLinks([string]$DocumentRoot){
     # The existing SDK flattens author guides at its root; only copied links change.
     foreach($document in Get-ChildItem -LiteralPath $DocumentRoot -File -Filter '*.md'){
@@ -20,7 +21,8 @@ function Update-AuthorSdkDocumentLinks([string]$DocumentRoot){
                 return '['+$match.Groups[1].Value+']('+$packageTarget+')'
             }
             # Keep source-only examples and schemas outside this SDK delivery.
-            $sourceTarget=$target -replace '^\.\./\.\./',''
+            $sourceFile=[IO.Path]::GetFullPath((Join-Path "$sdkRepo/docs/authors" $target))
+            $sourceTarget=$sourceFile.Substring($sdkRepo.Length + 1).Replace('\','/')
             return $match.Groups[1].Value+'（公开源码：`'+$sourceTarget+'`）'
         })
         if($text -cne $original){
@@ -37,14 +39,14 @@ if(-not $ReleasePackage){
     $sdkLocal=Join-Path $sdkRepo "src/DTMAPI.AuthorSdk/bin/$Configuration/net8.0"
     Update-AuthorSdkDocumentLinks -DocumentRoot $sdkLocal
     [void][IO.Directory]::CreateDirectory($OutputRoot)
-    [ordered]@{schemaVersion=2;stageRoot=$sdkLocal;sdkVersion='0.7.5';description='Local framework-dependent CLI build output; no distribution or Runtime admission proof.'} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputRoot 'preparation.json') -Encoding utf8
+    [ordered]@{schemaVersion=2;stageRoot=$sdkLocal;sdkVersion=$sdkVersion;description='Local framework-dependent CLI build output; no distribution or Runtime admission proof.'} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputRoot 'preparation.json') -Encoding utf8
     Write-Output "Local author CLI: $sdkLocal"
     Write-Output "Run with the selected .NET host: & '$sdkDotnet' '$(Join-Path $sdkLocal 'dtmapi-author.dll')' <arguments>"
     return
 }
 # Full self-contained delivery is an explicit prerelease action. Reuse its fixed
 # destination; prepare the replacement first and do not retain previous copies.
-$sdkFinal=Join-Path $OutputRoot 'DTMAPI-AuthorSdk-0.7.5'
+$sdkFinal=Join-Path $OutputRoot "DTMAPI-AuthorSdk-$sdkVersion"
 $sdkArchive=$sdkFinal+'.zip'
 $sdkDotnet=Get-DotNetExe -RepoRoot $sdkRepo -NoProvision:$NoProvision
 $sdkStage=$sdkFinal+'.stage-'+[guid]::NewGuid().ToString('N')

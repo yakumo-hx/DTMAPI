@@ -4,7 +4,6 @@ namespace DTMAPI.Abstractions
 {
     /// <summary>Exact BCL reflection over caller-owned objects. Calls execute synchronously on the Runtime main thread.
     /// Dispose wrappers promptly. Owner closure invalidates retained wrappers. This is not a security sandbox or a Unity lifetime check.</summary>
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2", Notes = "Internal candidate; public release requires the complete M3 gate.")]
     public interface IReflectionHelper
     {
         IReflectedField<T> GetField<T>(object target, string name);
@@ -21,7 +20,6 @@ namespace DTMAPI.Abstractions
         bool TryGetStaticMethod(Type type, string name, Type[] parameterTypes, out IReflectedMethod? method);
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public interface IReflectedField<T> : IDisposable
     {
         bool CanWrite { get; }
@@ -29,7 +27,6 @@ namespace DTMAPI.Abstractions
         void SetValue(T value);
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public interface IReflectedProperty<T> : IDisposable
     {
         bool CanWrite { get; }
@@ -37,7 +34,6 @@ namespace DTMAPI.Abstractions
         void SetValue(T value);
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public interface IReflectedMethod : IDisposable
     {
         Type ReturnType { get; }
@@ -45,7 +41,6 @@ namespace DTMAPI.Abstractions
         void Invoke(params object?[] arguments);
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.6.2")]
     public static class DtmHelperExtensions
     {
         public static IReflectionHelper GetReflection(this IDtmHelper helper) =>

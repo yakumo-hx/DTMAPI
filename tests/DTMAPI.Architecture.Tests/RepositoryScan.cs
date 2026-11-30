@@ -24,7 +24,7 @@ namespace DTMAPI.Architecture.Tests
         private static readonly string[] ModuleLayer =
         {
             "DTMAPI.Abstractions", "DTMAPI.RuntimeModules", "DTMAPI.AudioContent", "DTMAPI.AnimalContent",
-            "DTMAPI.MonsterContent", "DTMAPI.AudioPreparation"
+            "DTMAPI.AudioPreparation"
         };
 
         // 运行时工程，以及每个工程可以引用的工程。对应 architecture.md 的分层图。
@@ -35,16 +35,14 @@ namespace DTMAPI.Architecture.Tests
                 ["DTMAPI.ModConfigMenu"] = new[] { "DTMAPI.Abstractions" },
                 ["DTMAPI.AudioContent"] = new[] { "DTMAPI.Abstractions" },
                 ["DTMAPI.AnimalContent"] = new[] { "DTMAPI.Abstractions", "DTMAPI.AudioContent" },
-                ["DTMAPI.MonsterContent"] = new[] { "DTMAPI.Abstractions", "DTMAPI.AudioContent" },
                 ["DTMAPI.Core"] = new[] { "DTMAPI.Abstractions" },
                 ["DTMAPI.GameBridge.DolocTown"] = new[] { "DTMAPI.Abstractions", "DTMAPI.Core" },
                 ["DTMAPI.RuntimeModules"] = new[]
                 {
-                    "DTMAPI.Abstractions", "DTMAPI.AudioContent", "DTMAPI.AnimalContent", "DTMAPI.MonsterContent"
+                    "DTMAPI.Abstractions", "DTMAPI.AudioContent", "DTMAPI.AnimalContent"
                 },
                 ["DTMAPI.Modules.Animals"] = ModuleLayer,
                 ["DTMAPI.Modules.Audio"] = ModuleLayer,
-                ["DTMAPI.Modules.Monsters"] = ModuleLayer,
                 ["DTMAPI.BepInExBootstrap"] = new[]
                 {
                     "DTMAPI.Abstractions", "DTMAPI.Core", "DTMAPI.GameBridge.DolocTown", "DTMAPI.ModConfigMenu",
@@ -58,20 +56,13 @@ namespace DTMAPI.Architecture.Tests
         private static readonly HashSet<string> OfflineProjects = new HashSet<string>(StringComparer.Ordinal)
         {
             "DTMAPI.Abstractions", "DTMAPI.ModConfigMenu", "DTMAPI.AudioContent", "DTMAPI.AnimalContent",
-            "DTMAPI.MonsterContent", "DTMAPI.Core", "DTMAPI.RuntimeModules"
+            "DTMAPI.Core", "DTMAPI.RuntimeModules"
         };
 
         private static readonly string[] GameReferencePrefixes =
         {
             "Assembly-CSharp", "UnityEngine", "Unity.", "0Harmony", "Harmony", "Lib.Harmony", "BepInEx",
             "$(DtmApiNativeReferences)"
-        };
-
-        // 公开的五个程序集。Mod 只能引用这几个。
-        private static readonly HashSet<string> PublicAssemblies = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "DTMAPI.Abstractions", "DTMAPI.ModConfigMenu", "DTMAPI.AudioContent", "DTMAPI.AnimalContent",
-            "DTMAPI.MonsterContent"
         };
 
         // UniqueID 和工程名从 Mod 自己的 manifest 和 csproj 里读。这里补上平时用的短名字。
@@ -160,12 +151,12 @@ namespace DTMAPI.Architecture.Tests
                 {
                     foreach (string reference in project.ProjectReferences)
                     {
-                        if (!PublicAssemblies.Contains(reference))
+                        if (reference != "DTMAPI.Abstractions")
                             References.Add(project.Name + " -> " + reference);
                     }
                     foreach (string reference in project.AssemblyReferences)
                     {
-                        if (reference.StartsWith("DTMAPI.", StringComparison.Ordinal) && !PublicAssemblies.Contains(reference))
+                        if (reference.StartsWith("DTMAPI.", StringComparison.Ordinal) && reference != "DTMAPI.Abstractions")
                             References.Add(project.Name + " -> " + reference);
                     }
                 }

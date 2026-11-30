@@ -178,9 +178,13 @@ namespace DTMAPI.Modules.Audio
                 // callback only writes its primitive mailbox. Never cancel I/O
                 // by removing a Bank callback cookie.
                 submitted = true; loadPending = true;
-                var result = ((IFileSoundBackend)backend).LoadFile(file, ReceiveLoad);
-                submittedId = result.BankId;
-                if (!result.Success) { loadPending = false; LoadError = "AudioBankSubmitFailed: " + result.Result; }
+                try
+                {
+                    var result = ((IFileSoundBackend)backend).LoadFile(file, ReceiveLoad);
+                    submittedId = result.BankId;
+                    if (!result.Success) { loadPending = false; LoadError = "AudioBankSubmitFailed: " + result.Result; }
+                }
+                catch (Exception ex) { loadPending = false; LoadError = ex.ToString(); }
                 return;
             }
             loadedId = backend.Load(bytes!); loaded = true; bytes = null;

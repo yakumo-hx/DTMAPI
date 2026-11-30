@@ -97,25 +97,20 @@ namespace DTMAPI.Core.Manifesting
         private static PortableAssemblyMetadata ReadMetadata(BinaryReader reader, long metadataOffset, uint metadataSize, long fileLength)
         {
             long metadataEnd = checked(metadataOffset + metadataSize);
-            if (ReadUInt32(reader, metadataOffset, fileLength) != MetadataSignature)
+            if (ReadUInt32(reader, metadataOffset, metadataEnd) != MetadataSignature)
                 throw new BadImageFormatException("CLR metadata signature is invalid.");
-            uint versionLength = ReadUInt32(reader, metadataOffset + 12, fileLength);
-            if (versionLength > 1024 * 1024)
-                throw new BadImageFormatException("CLR metadata version string is unreasonably large.");
+            uint versionLength = ReadUInt32(reader, metadataOffset + 12, metadataEnd);
             long streamHeader = Align4(checked(metadataOffset + 16 + versionLength));
-            ushort streamCount = ReadUInt16(reader, streamHeader + 2, fileLength);
+            ushort streamCount = ReadUInt16(reader, streamHeader + 2, metadataEnd);
             streamHeader += 4;
-            if (streamCount == 0 || streamCount > 64)
-                throw new BadImageFormatException("CLR metadata stream count is invalid.");
-
             MetadataStream? tables = null;
             MetadataStream? strings = null;
             MetadataStream? blobs = null;
             MetadataStream? guids = null;
             for (int index = 0; index < streamCount; index++)
             {
-                uint offset = ReadUInt32(reader, streamHeader, fileLength);
-                uint size = ReadUInt32(reader, streamHeader + 4, fileLength);
+                uint offset = ReadUInt32(reader, streamHeader, metadataEnd);
+                uint size = ReadUInt32(reader, streamHeader + 4, metadataEnd);
                 string name = ReadStreamName(reader, streamHeader + 8, metadataEnd, out int nameBytes);
                 streamHeader = Align4(streamHeader + 8 + nameBytes);
                 long absolute = checked(metadataOffset + offset);
@@ -216,15 +211,35 @@ namespace DTMAPI.Core.Manifesting
                 parents.Add(child, parent);
             }
             int size = GetRowSize(2, rows, strings, guids, blobs);
-            string Name(uint row, int depth)
+            var names = new string[checked((int)rows[2])];
+            var chain = new Stack<uint>();
+            var visiting = new HashSet<uint>();
+            for (uint row = 1; row <= names.Length; row++)
             {
-                if (depth > 64) throw new BadImageFormatException("Nested type depth/cycle.");
-                long offset = offsets[2] + (long)(row - 1) * size + 4;
-                string name = ReadHeapString(reader, heap, ReadIndex(reader, offset, strings, length), length);
-                string ns = ReadHeapString(reader, heap, ReadIndex(reader, offset + strings, strings, length), length);
-                return parents.TryGetValue(row, out uint parent) ? Name(parent, depth + 1) + "+" + name : ns.Length == 0 ? name : ns + "." + name;
+                uint current = row;
+                while (names[current - 1] == null)
+                {
+                    if (!visiting.Add(current)) throw new BadImageFormatException("Nested type cycle.");
+                    chain.Push(current);
+                    if (!parents.TryGetValue(current, out uint enclosing)) break;
+                    current = enclosing;
+                }
+                while (chain.Count > 0)
+                {
+                    current = chain.Pop();
+                    visiting.Remove(current);
+                    long offset = offsets[2] + (long)(current - 1) * size + 4;
+                    string name = ReadHeapString(reader, heap, ReadIndex(reader, offset, strings, length), length);
+                    if (parents.TryGetValue(current, out uint parent))
+                        names[current - 1] = names[parent - 1] + "+" + name;
+                    else
+                    {
+                        string ns = ReadHeapString(reader, heap, ReadIndex(reader, offset + strings, strings, length), length);
+                        names[current - 1] = ns.Length == 0 ? name : ns + "." + name;
+                    }
+                }
             }
-            return Enumerable.Range(1, checked((int)rows[2])).Select(row => Name((uint)row, 0)).ToArray();
+            return names;
         }
 
         private static PackageAssemblyIdentity ReadIdentity(BinaryReader reader, long offset, bool definition,
@@ -417,8 +432,6 @@ namespace DTMAPI.Core.Manifesting
             long payloadOffset = offset + prefixBytes;
             long blobEnd = checked(blobs.Offset + blobs.Size);
             EnsureRange(payloadOffset, size, blobEnd);
-            if (size > 1024 * 1024)
-                throw new BadImageFormatException("Custom-attribute blob is unreasonably large.");
             reader.BaseStream.Position = payloadOffset;
             byte[] payload = reader.ReadBytes(checked((int)size));
             if (payload.Length != size)
@@ -546,14 +559,14 @@ namespace DTMAPI.Core.Manifesting
             long start = checked(strings.Offset + index);
             long end = checked(strings.Offset + strings.Size);
             var bytes = new List<byte>(64);
-            for (long cursor = start; cursor < end && bytes.Count < 4096; cursor++)
+            for (long cursor = start; cursor < end; cursor++)
             {
                 byte value = ReadByte(reader, cursor, fileLength);
                 if (value == 0)
                     return new UTF8Encoding(false, true).GetString(bytes.ToArray());
                 bytes.Add(value);
             }
-            throw new BadImageFormatException("AssemblyRef string is not terminated or is too large.");
+            throw new BadImageFormatException("AssemblyRef string is not terminated.");
         }
 
         private static byte ReadByte(BinaryReader reader, long offset, long length)

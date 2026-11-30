@@ -33,7 +33,7 @@ namespace DTMAPI.GameBridge.DolocTown
             }
             catch (Exception ex)
             {
-                runtime.Diagnostics.RecordError("DTMAPI.GameBridge", "Native item title lookup failed for " + itemId + ".", ex.ToString());
+                runtime.Diagnostics.RecordErrorOnce("DTMAPI.GameBridge", "读取物品名称失败：" + itemId + ".", ex.ToString());
                 return false;
             }
         }

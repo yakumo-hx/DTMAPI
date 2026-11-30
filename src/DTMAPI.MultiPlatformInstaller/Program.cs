@@ -1,6 +1,8 @@
 using System;
-using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Text;
+using System.Text.Json;
 
 namespace DTMAPI.MultiPlatformInstaller;
 
@@ -8,252 +10,113 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
-        InstallerOptions options;
+        Console.OutputEncoding = new UTF8Encoding(false);
+        InstallerText.Chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+        string? action = null, explicitGame = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            string option = args[i].ToLowerInvariant();
+            if (option is "--help" or "-h" or "help") { Console.WriteLine(InstallerText.Usage); return 0; }
+            if (option == "--game-path" && i + 1 < args.Length) explicitGame = args[++i];
+            else if (action == null && option is "install" or "uninstall" or "export-logs") action = option;
+            else { Error(InstallerText.Usage); return 2; }
+        }
+
+        bool menu = action == null;
+        Console.WriteLine(InstallerText.LookingForGame);
         try
         {
-            options = ParseOptions(args);
-        }
-        catch (Exception ex)
-        {
-            PrintResult(InstallerResult.Failure(InstallerCodes.GamePath, 2,
-                "命令行参数无效。", "Invalid command-line arguments.", ex.Message));
-            PrintHelp();
-            return 2;
-        }
-
-        if (options.Action == InstallerAction.Help)
-        {
-            PrintHelp();
-            return 0;
-        }
-
-        if (options.Action == InstallerAction.Menu)
-            return RunMenu(options);
-
-        int exitCode = RunOnce(options);
-        if (options.Pause && !Console.IsInputRedirected)
-        {
-            Console.WriteLine();
-            Console.WriteLine("按 Enter 关闭 / Press Enter to close...");
-            Console.ReadLine();
-        }
-        return exitCode;
-    }
-
-    private static int RunMenu(InstallerOptions baseOptions)
-    {
-        while (true)
-        {
-            Console.WriteLine();
-            Console.WriteLine("DTMAPI-多平台 / DTMAPI - Multi-Platform");
-            Console.WriteLine("Unsigned experimental host tool / 未签名实验性宿主工具");
-            Console.WriteLine("1. Install DTMAPI / 安装");
-            Console.WriteLine("2. Uninstall DTMAPI Runtime / 卸载 Runtime");
-            Console.WriteLine("3. Check status / 检查状态");
-            Console.WriteLine("4. Collect logs / 收集日志");
-            Console.WriteLine("0. Exit / 退出");
-            Console.Write("> ");
-            string? choice = Console.ReadLine();
-            InstallerAction action = choice?.Trim() switch
+            var host = PlatformEnvironment.DetectHost();
+            var root = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+            if (OperatingSystem.IsLinux() && root.EndsWith("/Content/DTMAPIInstaller/hosts/linux-x64", StringComparison.Ordinal))
+                root = Path.GetFullPath(Path.Combine(root, "../../../.."));
+            string? game = explicitGame ?? PlatformEnvironment.FindGame(root);
+            if (game == null) { Prompt(InstallerText.GameNotFound); Console.WriteLine(InstallerText.GameNotFoundHow); }
+            while (game == null || !File.Exists(Path.Combine(game, "DolocTown.exe")))
             {
-                "1" => InstallerAction.Install,
-                "2" => InstallerAction.Uninstall,
-                "3" => InstallerAction.Status,
-                "4" => InstallerAction.CollectLogs,
-                "0" => InstallerAction.Menu,
-                _ => InstallerAction.Help
-            };
-            if (choice?.Trim() == "0" || choice is null)
-                return 0;
-            if (action == InstallerAction.Help)
-            {
-                Console.WriteLine("请选择 0-4 / Choose 0-4.");
-                continue;
-            }
-
-            InstallerOptions run = new()
-            {
-                Action = action,
-                GamePath = baseOptions.GamePath,
-                PackageRoot = baseOptions.PackageRoot,
-                OutputPath = baseOptions.OutputPath,
-                NonInteractive = false,
-                Pause = false
-            };
-            _ = RunOnce(run);
-            Console.WriteLine();
-            Console.WriteLine("按 Enter 返回菜单 / Press Enter to return to the menu...");
-            Console.ReadLine();
-        }
-    }
-
-    private static int RunOnce(InstallerOptions options)
-    {
-        try
-        {
-            PlatformEnvironment platform = new();
-            string packageRoot = PackageLayout.FindPackageRoot(options.PackageRoot);
-            string? gameDir;
-            try
-            {
-                gameDir = platform.DiscoverGameDirectory(packageRoot, options.GamePath);
-                if (gameDir is null && !options.NonInteractive && !Console.IsInputRedirected)
+                if (game != null)
                 {
-                    Console.WriteLine("未自动找到游戏。请输入包含 DolocTown.exe 的游戏目录：");
-                    Console.WriteLine("Game not found automatically. Enter the folder containing DolocTown.exe:");
-                    Console.Write("> ");
-                    string? manual = Console.ReadLine();
-                    if (!string.IsNullOrWhiteSpace(manual))
-                        gameDir = platform.ValidateGameDirectory(manual.Trim().Trim('"'), "manual path");
+                    Error(InstallerText.NotAGameFolder(game));
+                    if (explicitGame != null && action != null) return 2;
+                    Console.WriteLine(InstallerText.GameNotFoundHow);
                 }
+                string? line = Console.ReadLine();
+                if (line == null) return 2;
+                game = line.Trim().Trim('"', '\'');
             }
-            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            game = Path.TrimEndingDirectorySeparator(Path.GetFullPath(game));
+            if (action != null) return Run(action, root, game, host);
+            while (true)
             {
-                throw new InstallerException(InstallerCodes.GamePath, 2,
-                    "指定的游戏目录无效；不会回退到机器上的其他安装位置。",
-                    "The explicit game directory is invalid; the installer will not fall through to another installation on this machine.",
-                    ex.Message, ex);
-            }
-            if (gameDir is null)
-                throw new InstallerException(InstallerCodes.GamePath, 2,
-                    "找不到《多洛可小镇》目录。请使用 --game-path 指定包含 DolocTown.exe 的目录。",
-                    "The Doloc Town directory was not found. Use --game-path with the folder containing DolocTown.exe.");
-
-            InstallerResult result = options.Action switch
-            {
-                InstallerAction.Install => InstallAction.Run(PackageLayout.Load(packageRoot), gameDir, platform),
-                InstallerAction.Uninstall => UninstallAction.Run(gameDir, platform),
-                InstallerAction.Status => RunStatus(packageRoot, gameDir, platform),
-                InstallerAction.CollectLogs => CollectLogsAction.Run(packageRoot, gameDir, platform, options.OutputPath),
-                _ => InstallerResult.Failure(InstallerCodes.Unexpected, 2,
-                    "未选择有效操作。", "No valid action was selected.")
-            };
-            PrintResult(result);
-            return result.ExitCode;
-        }
-        catch (InstallerException ex)
-        {
-            InstallerResult result = InstallerResult.Failure(ex.Code, ex.ExitCode, ex.Chinese, ex.English,
-                string.IsNullOrWhiteSpace(ex.Detail) ? ex.Message : ex.Detail);
-            PrintResult(result);
-            return result.ExitCode;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-        {
-            InstallerResult result = InstallerResult.Failure(InstallerCodes.LocalAccess, 3,
-                "本地文件访问失败。通常这不是 Windows 防火墙问题。",
-                "A local file operation failed. This is usually not a Windows Firewall problem.", ex.ToString());
-            PrintResult(result);
-            return result.ExitCode;
-        }
-        catch (Exception ex)
-        {
-            InstallerResult result = InstallerResult.Failure(InstallerCodes.Unexpected, 10,
-                "安装器发生未预期错误；没有证据时不会宣称安装成功。",
-                "The installer hit an unexpected error and will not claim success without evidence.", ex.ToString());
-            PrintResult(result);
-            return result.ExitCode;
-        }
-    }
-
-    private static InstallerResult RunStatus(string packageRoot, string gameDir, PlatformEnvironment platform)
-    {
-        StatusReport report = StatusAction.Evaluate(packageRoot, gameDir, platform);
-        string formatted = StatusAction.Format(report);
-        if (report.Files == FileHealth.Healthy)
-            return InstallerResult.Success(InstallerCodes.Healthy,
-                "Runtime 文件健康；启动接入与最近运行记录请看下方独立状态。",
-                "Runtime files are healthy; see the separate launch-integration and runtime-observation states below.", formatted);
-        return InstallerResult.Failure(InstallerCodes.Unhealthy, 1,
-            "Runtime 文件尚未达到健康状态。状态检查没有修改任何文件。",
-            "Runtime files are not healthy. Status did not modify any files.", formatted);
-    }
-
-    private static InstallerOptions ParseOptions(string[] args)
-    {
-        InstallerOptions options = new();
-        int index = 0;
-        if (args.Length > 0 && !args[0].StartsWith("--", StringComparison.Ordinal))
-        {
-            options.Action = ParseAction(args[0]);
-            index = 1;
-        }
-
-        while (index < args.Length)
-        {
-            string argument = args[index++];
-            switch (argument)
-            {
-                case "--game-path":
-                    options.GamePath = RequireValue(args, ref index, argument);
-                    break;
-                case "--package-root":
-                    options.PackageRoot = RequireValue(args, ref index, argument);
-                    break;
-                case "--output":
-                    options.OutputPath = RequireValue(args, ref index, argument);
-                    break;
-                case "--non-interactive":
-                    options.NonInteractive = true;
-                    break;
-                case "--pause":
-                    options.Pause = true;
-                    break;
-                case "--help":
-                case "-h":
-                    options.Action = InstallerAction.Help;
-                    break;
-                default:
-                    throw new ArgumentException("Unknown argument: " + argument);
+                string version = typeof(Program).Assembly.GetName().Version!.ToString(3);
+                string? installed = InstalledVersion(game);
+                string first = installed == null ? InstallerText.MenuInstall(version) :
+                    installed == version ? InstallerText.MenuReinstall(version) : InstallerText.MenuUpdate(version);
+                string status = installed == null ? InstallerText.NotInstalled :
+                    installed == "" ? InstallerText.InstalledUnknownVersion : InstallerText.InstalledVersion(installed);
+                Console.WriteLine("\n" + InstallerText.Title(version) + "\n");
+                int label = Math.Max(InstallerText.GameLocation.Length, InstallerText.CurrentState.Length);
+                Console.WriteLine($"  {InstallerText.GameLocation.PadRight(label)}   {game}");
+                Console.WriteLine($"  {InstallerText.CurrentState.PadRight(label)}   {status}\n");
+                Console.WriteLine($"  1  {first}\n  2  {InstallerText.MenuUninstall}\n  3  {InstallerText.MenuExportLogs}");
+                Console.WriteLine($"  4  {InstallerText.MenuLanguage}\n  0  {InstallerText.MenuExit}\n");
+                Console.Write(InstallerText.MenuPrompt);
+                string? choice = Console.ReadLine()?.Trim();
+                if (choice is "0" or null) return 0;
+                if (choice == "4") { InstallerText.Chinese = !InstallerText.Chinese; continue; }
+                action = choice switch { "1" => "install", "2" => "uninstall", "3" => "export-logs", _ => null };
+                if (action == null) { Prompt(InstallerText.MenuInvalid); continue; }
+                int result = Run(action, root, game, host);
+                Console.WriteLine(InstallerText.BackToMenu);
+                if (Console.ReadLine() == null) return result;
             }
         }
-        return options;
-    }
-
-    private static string RequireValue(string[] args, ref int index, string argument)
-    {
-        if (index >= args.Length || string.IsNullOrWhiteSpace(args[index]))
-            throw new ArgumentException("Missing value for " + argument);
-        return args[index++];
-    }
-
-    private static InstallerAction ParseAction(string value)
-    {
-        return value.Trim().ToLowerInvariant() switch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            "install" => InstallerAction.Install,
-            "uninstall" => InstallerAction.Uninstall,
-            "status" or "check" => InstallerAction.Status,
-            "collect-logs" or "collect" or "logs" => InstallerAction.CollectLogs,
-            "help" => InstallerAction.Help,
-            _ => throw new ArgumentException("Unknown action: " + value)
-        };
-    }
-
-    private static void PrintResult(InstallerResult result)
-    {
-        Console.WriteLine();
-        Console.WriteLine("[" + result.Code + "] " + result.Chinese);
-        Console.WriteLine(result.English);
-        foreach (string detail in result.Details)
-        {
-            if (!string.IsNullOrWhiteSpace(detail))
-                Console.WriteLine(detail);
+            Error(InstallerText.Unexpected);
+            Console.WriteLine(InstallerText.Reason(InstallerText.SystemMessage(ex)));
+            Console.WriteLine(InstallerText.UnexpectedHow);
+            // 双击打开的窗口一退出就关，先让玩家看完。
+            if (menu) { Console.WriteLine(InstallerText.PressEnterToClose); Console.ReadLine(); }
+            return 3;
         }
-        Console.WriteLine("ExitCode=" + result.ExitCode);
     }
 
-    private static void PrintHelp()
+    internal static string? InstalledVersion(string game)
     {
-        Console.WriteLine("DTMAPI-MultiPlatform-Installer [install|uninstall|status|collect-logs] [options]");
-        Console.WriteLine("  --game-path <path>       Folder containing DolocTown.exe");
-        Console.WriteLine("  --package-root <path>    Complete Workshop package root");
-        Console.WriteLine("  --output <directory>     Parent directory for collected logs");
-        Console.WriteLine("  --non-interactive        Never prompt for input");
-        Console.WriteLine("  --pause                  Wait for Enter before closing");
-        Console.WriteLine();
-        Console.WriteLine("Steam Deck / Linux required launch option:");
-        Console.WriteLine(PlatformEnvironment.RequiredLinuxLaunchOption);
-        Console.WriteLine("CrossOver: use the existing Steam/game Bottle and set winhttp to Native, then Builtin.");
+        string state = Path.Combine(game, "DTMAPI/install-state.json");
+        if (!File.Exists(state))
+            return File.Exists(Path.Combine(game, RuntimePackageFiles.RuntimeDirectory, "DTMAPI.Core.dll")) ? "" : null;
+        try
+        {
+            using var data = JsonDocument.Parse(File.ReadAllBytes(state));
+            return data.RootElement.ValueKind == JsonValueKind.Object &&
+                data.RootElement.TryGetProperty("DTMAPIVersion", out var version) && version.ValueKind == JsonValueKind.String
+                ? version.GetString() : "";
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    private static int Run(string action, string root, string game, HostKind host)
+    {
+        if (action == "export-logs") return ExportLogsAction.Run(game, host);
+        Console.WriteLine(InstallerText.CheckingGame);
+        while (PlatformEnvironment.IsRunning(game))
+        {
+            Prompt(InstallerText.GameRunning);
+            Console.WriteLine(InstallerText.GameRunningHow);
+            if (Console.ReadLine() == null) return 3;
+        }
+        return action == "install" ? InstallAction.Run(root, game, host) : UninstallAction.Run(game);
+    }
+
+    internal static void Success(string line) => Color(line, ConsoleColor.Green);
+    internal static void Prompt(string line) => Color(line, ConsoleColor.Yellow);
+    internal static void Error(string line) => Color(line, ConsoleColor.Red);
+    private static void Color(string line, ConsoleColor color)
+    {
+        Console.ForegroundColor = color;
+        Console.WriteLine(line);
+        Console.ResetColor();
     }
 }

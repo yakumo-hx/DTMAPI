@@ -10,7 +10,7 @@ namespace DTMAPI.UnitTests
         public static int RunAll()
         {
             var entry = new ModEntry();
-            var native = new NativeActions(() => new ActionConfig());
+            var native = new NativeActions(() => new ActionConfig(), (_, ex) => throw ex);
             native.Install();
             var inactiveHelper = DispatchProxy.Create<IDtmHelper, BoundaryProxy>();
             ((BoundaryProxy)(object)inactiveHelper).InvokeBoundary = _ => throw new InvalidOperationException("Owner is inactive");
@@ -19,7 +19,7 @@ namespace DTMAPI.UnitTests
             if (native.Disposals != 1) throw new Exception("Inactive owner prevented native animation/patch cleanup");
             entry.Dispose();
             if (native.Disposals != 1) throw new Exception("Successful cleanup was repeated");
-            native = new NativeActions(() => new ActionConfig()) { FailNextDispose = true };
+            native = new NativeActions(() => new ActionConfig(), (_, ex) => throw ex) { FailNextDispose = true };
             native.Install();
             Set(entry, "native", native);
             try { entry.Dispose(); } catch (InvalidOperationException) { }
@@ -51,7 +51,7 @@ namespace Yuuka.DTMAPI.ActionSpeed
         internal Action? ResetEffect;
         internal Action? ClassifyEffect;
         internal Action? UnpatchEffect;
-        internal NativeActions(Func<ActionConfig> settings) { }
+        internal NativeActions(Func<ActionConfig> settings, Action<string, Exception> report) => this.report = report;
         internal void Install() => Activate();
         internal void Reset() { scope.Reset(); ResetEffect?.Invoke(); }
         private ActionKind ClassifyOperation(NativeAction operation, object instance)

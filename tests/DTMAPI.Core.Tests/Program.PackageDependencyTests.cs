@@ -28,6 +28,11 @@ namespace DTMAPI.UnitTests
 
         private static void PackageSemVerUsesFullPrecedenceAndExplicitPrerelease()
         {
+            Assert(PackageSemanticVersion.CompareRuntimeToMinimum("1.2.0", "1.2") == 0 &&
+                PackageSemanticVersion.CompareRuntimeToMinimum("1.2.0", "01.02.0.0-preview+local") == 0 &&
+                PackageSemanticVersion.CompareRuntimeToMinimum("1.2.0", "1.2.0.1") < 0 &&
+                PackageSemanticVersion.CompareRuntimeToMinimum("1.2.0", "broken") == null,
+                "Runtime minimum versions retain abbreviated, four-component and suffixed spellings.");
             string[] order = { "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0" };
             for (int i = 0; i < order.Length; i++)
                 for (int j = 0; j < order.Length; j++)
@@ -44,26 +49,31 @@ namespace DTMAPI.UnitTests
             PackageReject(() => new PackageVersionRange("1.0.0+a", "1.0.0+b", true));
         }
 
+        private static PackageDependencyManifest ReadDependencyManifest(string json)
+        {
+            var document = PackageDependencyContract.ReadJson(Encoding.UTF8.GetBytes(json));
+            return PackageDependencyContract.ReadManifest(PackageDependencyContract.Object(document));
+        }
+
         private static void PackageDependencyReaderRejectsAmbiguousNewWireFields()
         {
             string json = "{\"DependencyContractVersion\":1,\"UniqueID\":\"Test.Consumer\",\"Version\":\"1.0.0+build\",\"Dependencies\":[{\"UniqueID\":\"Test.Provider\",\"Required\":true,\"VersionRange\":{\"minimumInclusive\":\"1.0.0\",\"maximumExclusive\":\"2.0.0\",\"includePrerelease\":false}}]}";
-            PackageDependencyManifest Read(string input) => PackageDependencyContract.ReadManifest(Encoding.UTF8.GetBytes(input))!;
-            var value = Read(json);
+            var value = ReadDependencyManifest(json);
             Assert(value.OwnerId == "Test.Consumer" && value.Dependencies.Single().Required, "New manifest identity and dependency parsed.");
-            Assert(Read("\uFEFF" + json).OwnerId == value.OwnerId, "UTF-8 BOM remains valid for the explicit new reader.");
+            Assert(ReadDependencyManifest("\uFEFF" + json).OwnerId == value.OwnerId, "UTF-8 BOM remains valid for the explicit new reader.");
             foreach (string empty in new[] { "", "\uFEFF", " \r\n", "\uFEFF\uFEFF", "{" })
             {
-                try { Read(empty); throw new Exception("Broken JSON was accepted."); }
+                try { ReadDependencyManifest(empty); throw new Exception("Broken JSON was accepted."); }
                 catch (InvalidDataException ex) { Assert(ex.Message.StartsWith("dependency-json-invalid", StringComparison.Ordinal), "Damaged dependency JSON reports the input category."); }
             }
-            Assert(Read("{\"UniqueID\":\"Old.Mod\",\"Version\":\"legacy-alpha\",\"Dependencies\":[{\"UniqueID\":\"Provider\",\"IsRequired\":true}]}").Dependencies.Single().Required, "Old wire fields remain readable without a selector or proof.");
-            Assert(Read("{\"UniqueID\":\"Simple.Mod\"}").Dependencies.Count == 0, "Dependencies are optional.");
+            Assert(ReadDependencyManifest("{\"UniqueID\":\"Old.Mod\",\"Version\":\"legacy-alpha\",\"Dependencies\":[{\"UniqueID\":\"Provider\",\"IsRequired\":true}]}").Dependencies.Single().Required, "Old wire fields remain readable without a selector or proof.");
+            Assert(ReadDependencyManifest("{\"UniqueID\":\"Simple.Mod\"}").Dependencies.Count == 0, "Dependencies are optional.");
             foreach (string selector in new[] { "2", "999", "\"damaged\"", "null", "{}", "true" })
             {
-                var historical = Read(json.Replace("\"DependencyContractVersion\":1", "\"DependencyContractVersion\":" + selector));
+                var historical = ReadDependencyManifest(json.Replace("\"DependencyContractVersion\":1", "\"DependencyContractVersion\":" + selector));
                 Assert(historical.Dependencies.Single().Required && historical.Dependencies.Single().Range.Contains(PackageSemanticVersion.Parse("1.5.0")),
                     "Historical tool fields cannot change an explicit dependency relationship.");
-                Assert(Read("{\"UniqueID\":\"Simple.Mod\",\"DependencyContractVersion\":" + selector + "}").Dependencies.Count == 0,
+                Assert(ReadDependencyManifest("{\"UniqueID\":\"Simple.Mod\",\"DependencyContractVersion\":" + selector + "}").Dependencies.Count == 0,
                     "A package without dependencies does not need a dependency selector.");
             }
             foreach (string invalid in new[]
@@ -72,7 +82,7 @@ namespace DTMAPI.UnitTests
                 json.Replace("\"Required\":true", "\"Required\":\"true\""),
                 json.Replace("\"includePrerelease\":false", "\"includePrerelease\":false,\"includePrerelease\":false"),
                 json.Replace("\"maximumExclusive\":\"2.0.0\"", "\"maximumExclusive\":null")
-            }) PackageReject(() => Read(invalid));
+            }) PackageReject(() => ReadDependencyManifest(invalid));
         }
         private static void PackageDependencyPlanOrdersDeclaredRelationships()
         {

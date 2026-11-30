@@ -13,14 +13,13 @@ public sealed class ModEntry : DtmMod, IDisposable
     {
         this.helper = helper;
         config = ConfigMigration.Load(helper);
-        native = new NativeActions(() => config);
+        native = new NativeActions(() => config, (callback, ex) => Monitor.LogOnce(callback, callback + " 回调失败：" + ex, LogLevel.Error));
         try
         {
             native.Install();
             RegisterPage();
             helper.Events.Save.SaveLoaded += OnSaveLoaded;
             helper.Events.GameLoop.ReturnedToTitle += OnTitle;
-            Monitor.Log($"动作加速 {Manifest.Version} 已加载，设置入口在 Mod 配置中。", LogLevel.Info);
         }
         catch { Dispose(); throw; }
     }

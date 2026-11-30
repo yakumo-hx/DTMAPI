@@ -23,7 +23,7 @@ namespace DTMAPI.UnitTests
                 IEventsHelper events = CreateEventsProxy(runtime, "DTMAPI.Tests.SaveCompletion");
                 var savedSlots = new List<int?>();
                 events.Save.SaveSaved += (_, args) => savedSlots.Add(args.SaveSlot);
-                runtime.Start();
+                runtime.Start(string.Empty);
                 DolocTownHookCallbacks.Runtime = runtime;
                 DolocTownHookCallbacks.Bridge = bridge;
 
@@ -41,8 +41,8 @@ namespace DTMAPI.UnitTests
             {
                 try
                 {
-                    bridge?.Shutdown("save completion test finished");
-                    runtime?.NotifyRuntimeShutdown("save completion test finished");
+                    bridge?.Shutdown();
+                    runtime?.NotifyRuntimeShutdown();
                 }
                 finally
                 {

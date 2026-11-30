@@ -8,9 +8,7 @@ namespace DTMAPI.ModConfigMenu
     public sealed class ConfigMenuRegistry : IDtmConfigMenuApi, IDtmConfigMenuKeybindDefaultsApi, IDtmConfigMenuDialogsApi, IDtmConfigMenuRestartApi, IConfigMenuRuntime, IOwnerBoundApiFactory
     {
         private readonly Dictionary<string, ConfigMenuPage> pages = new Dictionary<string, ConfigMenuPage>(StringComparer.OrdinalIgnoreCase);
-        private Action<string, string, string, string>? recordOwnerRegistration;
-        private Action<string, string, int, string>? recordOwnerCleanup;
-        private Action<string, string, string, string, bool, string>? recordPreviewAudit;
+        private Action<string>? pageRegistered;
         private IConfigMenuDialogHost? dialogs;
 
         void IConfigMenuRuntime.ConfigureDialogs(IConfigMenuDialogHost host) => dialogs = host;
@@ -42,7 +40,7 @@ namespace DTMAPI.ModConfigMenu
             if (pages.ContainsKey(manifest.UniqueID))
                 throw new InvalidOperationException("Config menu page for '" + manifest.UniqueID + "' is already registered.");
             pages.Add(manifest.UniqueID, new ConfigMenuPage(this, mod, reset, save, titleScreenOnly, manifest));
-            recordOwnerRegistration?.Invoke(manifest.UniqueID, "ConfigMenuPage", manifest.UniqueID, "Config menu page registration.");
+            pageRegistered?.Invoke(manifest.UniqueID);
         }
 
         public void AddSectionTitle(IManifest mod, Func<string> text) => GetRequiredPage(mod).AddItem(new TextConfigItem(GetRequiredPage(mod).NextItemId("Section"), "Section", text, () => string.Empty));
@@ -63,7 +61,8 @@ namespace DTMAPI.ModConfigMenu
 
         public IReadOnlyList<string> GetKeybindConflicts(string? uniqueId = null)
         {
-            var ownersByKey = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            // 每个键记下用它的 (Mod ID, 给玩家看的"Mod 名「选项名」")。
+            var ownersByKey = new Dictionary<string, List<(string Id, string Label)>>(StringComparer.OrdinalIgnoreCase);
 
             foreach (ConfigMenuPage page in pages.Values)
             {
@@ -76,25 +75,26 @@ namespace DTMAPI.ModConfigMenu
                     {
                         foreach (string key in ExpandConflictKeys(keybind))
                         {
-                            if (!ownersByKey.TryGetValue(key, out List<string> owners))
+                            if (!ownersByKey.TryGetValue(key, out List<(string Id, string Label)> owners))
                             {
-                                owners = new List<string>();
+                                owners = new List<(string Id, string Label)>();
                                 ownersByKey[key] = owners;
                             }
-                            owners.Add(page.Manifest.UniqueID + "." + item.Name);
+                            string modName = page.DisplayName.Length > 0 ? page.DisplayName : page.Manifest.UniqueID;
+                            owners.Add((page.Manifest.UniqueID, modName + "「" + item.Name + "」"));
                         }
                     }
                 }
             }
 
             var conflicts = new List<string>();
-            foreach (KeyValuePair<string, List<string>> pair in ownersByKey.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+            foreach (KeyValuePair<string, List<(string Id, string Label)>> pair in ownersByKey.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
             {
                 if (pair.Value.Count <= 1)
                     continue;
-                if (uniqueId != null && !pair.Value.Any(o => o.StartsWith(uniqueId + ".", StringComparison.OrdinalIgnoreCase)))
+                if (uniqueId != null && !pair.Value.Any(o => o.Id.Equals(uniqueId, StringComparison.OrdinalIgnoreCase)))
                     continue;
-                conflicts.Add("按键冲突：" + pair.Key + " -> " + string.Join(", ", pair.Value));
+                conflicts.Add("按键冲突：" + pair.Key + " 同时用于 " + string.Join("、", pair.Value.Select(o => o.Label)));
             }
             return conflicts;
         }
@@ -118,39 +118,16 @@ namespace DTMAPI.ModConfigMenu
             // made inert by the idempotent page cleanup below.
             pages.Remove(uniqueId);
             page.Deactivate();
-
-            try
-            {
-                recordOwnerCleanup?.Invoke(uniqueId, "ConfigMenuPage", 1, "Owner cleanup removed and deactivated config menu page.");
-            }
-            catch
-            {
-                // Diagnostics are best-effort and must never resurrect or fail an
-                // otherwise complete owner cleanup.
-            }
             return 1 + dialogCount;
         }
 
-        void IConfigMenuRuntime.ConfigureDiagnostics(
-            Action<string, string, string, string>? recordOwnerRegistration,
-            Action<string, string, int, string>? recordOwnerCleanup,
-            Action<string, string, string, string, bool, string>? recordPreviewAudit)
-        {
-            this.recordOwnerRegistration = recordOwnerRegistration;
-            this.recordOwnerCleanup = recordOwnerCleanup;
-            this.recordPreviewAudit = recordPreviewAudit;
-        }
+        void IConfigMenuRuntime.OnPageRegistered(Action<string> callback) => pageRegistered = callback;
 
         object IOwnerBoundApiFactory.CreateOwnerBoundApi(Type apiType, IManifest consumer, Action ensureOwnerActive)
         {
             if (apiType != typeof(IDtmConfigMenuApi))
                 throw new InvalidOperationException("Config menu doesn't provide owner-bound contract '" + (apiType.FullName ?? apiType.Name) + "'.");
             return new OwnerBoundConfigMenuApi(this, consumer, ensureOwnerActive);
-        }
-
-        internal void RecordPreviewAudit(IManifest owner, string itemId, string kind, string operation, bool success, string details)
-        {
-            recordPreviewAudit?.Invoke(owner.UniqueID, itemId, kind, operation, success, details);
         }
 
         internal bool HasKeybindConflict(ConfigMenuPage page)
@@ -175,11 +152,6 @@ namespace DTMAPI.ModConfigMenu
             if (!pages.TryGetValue(uniqueId, out ConfigMenuPage page))
                 throw new InvalidOperationException($"Config menu page for {uniqueId} was not registered.");
             return page;
-        }
-
-        private static string NormalizeKeybind(string value)
-        {
-            return DtmKeybindList.Parse(value).ToString();
         }
 
         private static IReadOnlyList<string> ExpandConflictKeys(DtmKeybind keybind)

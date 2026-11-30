@@ -9,11 +9,9 @@ namespace DTMAPI.Core.Runtime
     internal sealed class ContributionScope : IRuntimeContribution
     {
         private readonly Action parentGuard;
-        private readonly Action<ContributionScope>? cleanupChanged;
         private readonly List<IDisposable> resources = new List<IDisposable>();
-        internal HashSet<string> Providers { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        internal ContributionScope(string owner, string id, Action parentGuard, Action<ContributionScope>? cleanupChanged = null)
-        { Owner = owner; Id = id; this.parentGuard = parentGuard; this.cleanupChanged = cleanupChanged; }
+        internal ContributionScope(string owner, string id, Action parentGuard)
+        { Owner = owner; Id = id; this.parentGuard = parentGuard; }
         internal string Owner { get; }
         internal string Id { get; }
         internal object Generation { get; } = new object();
@@ -22,7 +20,6 @@ namespace DTMAPI.Core.Runtime
         void IRuntimeContribution.Guard() => Guard();
         T IRuntimeContribution.Own<T>(T value) => Own(value);
         T IRuntimeContribution.Activate<T>(Func<T> prepare, Action<T> activate) => Activate(prepare, activate);
-        void IRuntimeContribution.UseProvider(string provider) { Guard(); Providers.Add(provider); }
         void IRuntimeContribution.Close() => Close();
         bool IRuntimeContribution.TryClose(out string failure) => TryClose(out failure);
         internal bool Closed { get; private set; }
@@ -61,7 +58,7 @@ namespace DTMAPI.Core.Runtime
         internal bool TryClose(out string failure)
         {
             Close();
-            if (Busy) { failure = "callback-running"; cleanupChanged?.Invoke(this); return false; }
+            if (Busy) { failure = "callback-running"; return false; }
             Busy = true;
             try
             {
@@ -73,12 +70,11 @@ namespace DTMAPI.Core.Runtime
                     resources.RemoveAt(last);
                 }
                 Released = true;
-                Providers.Clear();
                 failure = "";
                 return true;
             }
             catch (Exception ex) { failure = ex.GetBaseException().Message; return false; }
-            finally { Busy = false; cleanupChanged?.Invoke(this); }
+            finally { Busy = false; }
         }
     }
 }

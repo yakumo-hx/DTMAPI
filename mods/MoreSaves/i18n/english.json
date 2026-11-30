@@ -1,9 +1,4 @@
 {
-  "mod.name": "DTMAPI More Saves",
-  "mod.loaded": "DTMAPI More Saves ProductNative runtime loaded.",
-  "config.section.slots": "Save slots",
-  "config.verbose.name": "Verbose logs",
-  "config.verbose.tooltip": "Write low-frequency archive-count lifecycle diagnostics.",
   "archive.unavailable": "Unavailable: this save could not be read.",
   "archive.empty": "This slot is empty.",
   "target.changed": "The selected save changed. Please select it again.",

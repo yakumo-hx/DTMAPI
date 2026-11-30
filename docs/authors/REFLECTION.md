@@ -1,6 +1,6 @@
 # 精确反射 V1
 
-这些接口由 API 0.6.2 引入，当前 0.7.5 API 引用继续提供。普通 netstandard2.0 工程可以直接使用，SDK 可选。
+这些接口由 API 0.6.2 引入，现在的 API 引用继续提供。普通 netstandard2.0 工程可以直接使用，SDK 可选。
 
 普通构建产生 DLL，作品目录可直接安装或单独压缩。可选工具入口及升级方式见 [README](README.md)、[API 状态](API-STATUS.md)和[迁移](MIGRATION.md)。
 

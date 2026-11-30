@@ -1,3 +1,4 @@
+using DTMAPI.Abstractions.Internal;
 using DTMAPI.AudioContent.Preparation;
 using System;
 using System.Collections.Generic;
@@ -15,13 +16,26 @@ namespace DTMAPI.Modules.Audio
         internal const long Budget = 64 * 1024 * 1024;
         private readonly IOwnedSoundBackend driver;
         private readonly HashSet<uint> nativeIds;
-        private readonly Action<string> log;
+        private readonly Action<string, string, string> reportErrorOnce;
+        private readonly Action<string, string> warnOnce;
         private readonly List<Batch> registrations = new List<Batch>();
         private long sequence;
         private bool disposed;
         private bool retiringWorld;
-        internal AudioEngine(IOwnedSoundBackend driver, HashSet<uint> nativeIds, Action<string> log)
-        { this.driver = driver; this.nativeIds = nativeIds; this.log = log; }
+        internal AudioEngine(IOwnedSoundBackend driver, HashSet<uint> nativeIds,
+            Action<string, string, string> reportErrorOnce, Action<string, string> warnOnce)
+        {
+            this.driver = driver;
+            this.nativeIds = nativeIds;
+            this.reportErrorOnce = reportErrorOnce;
+            this.warnOnce = warnOnce;
+        }
+        private void ReportFileFailure(Batch batch, string path, string reason, Exception? error = null)
+        {
+            string message = "音频文件准备或加载失败：" + path;
+            batch.Diagnostic = message + "。" + reason;
+            reportErrorOnce(batch.Owner, message, error?.ToString() ?? reason);
+        }
         private sealed class Batch
         {
             internal string Owner = "", Diagnostic = "";
@@ -89,7 +103,6 @@ namespace DTMAPI.Modules.Audio
             if (batch.Reserved + registrations.Sum(b => b.Reserved) > Budget)
                 throw new InvalidDataException("AudioMemoryBudget: short audio reservation exceeds 64 MiB including construction headroom.");
             guard(); registrations.Add(batch);
-            log("Registered owner=" + owner + "; order=" + loadIndex + "; generation=" + batch.Generation + "; reserved=" + batch.Reserved);
             return new RegistrationHandle(this, batch);
         }
         private IEnumerable<Batch> Owned(string owner) => registrations.Where(b => string.Equals(b.Owner, owner, StringComparison.OrdinalIgnoreCase));
@@ -97,13 +110,13 @@ namespace DTMAPI.Modules.Audio
         private static long Length(IAudioSourceReference source)
         {
             var result = source.GetLength();
-            if (result.Status != OwnerDataStatus.Found) throw new InvalidDataException("AudioResource" + result.Status + ": " + source.Key);
+            if (result.Status != PackageFileStatus.Found) throw new InvalidDataException("AudioResource" + result.Status + ": " + source.Key);
             return result.Value;
         }
         private static byte[] Read(IAudioSourceReference source)
         {
             var result = source.ReadBytes(PcmWav.MaxBytes);
-            if (result.Status != OwnerDataStatus.Found || result.Value == null) throw new InvalidDataException("AudioResource" + result.Status + ": " + source.Key + "; " + result.Message);
+            if (result.Status != PackageFileStatus.Found || result.Value == null) throw new InvalidDataException("AudioResource" + result.Status + ": " + source.Key + "; " + result.Message);
             return result.Value;
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -118,61 +131,81 @@ namespace DTMAPI.Modules.Audio
             var groups = new Dictionary<string, Media>(StringComparer.Ordinal);
             foreach (var resource in batch.Input.Resources)
             {
-                bool prepared = batch.Sources[resource.Key] is IAudioStreamingSourceReference controlled && controlled.StreamingResource != null;
-                var description = prepared ? null : Describe(batch.Sources[resource.Key], batch.Input.Events.Where(e => e.Resource == resource.Key).All(e => e.Use == AudioUse.Music));
-                var info = description?.Item1; string digest = description?.Item2 ?? string.Join("\n", "prepared:", resource.Kind, resource.Stream, resource.Path, resource.Sha256, string.Join("\n", resource.Media), string.Join("\n", resource.Dependencies));
-                if (!prepared && resource.Sha256.Length != 0 && digest != resource.Sha256) throw new InvalidDataException("AudioResourceHashMismatch: " + resource.Path);
-                if (!groups.TryGetValue(digest, out var media))
+                try { DescribeResource(batch, resource, groups); }
+                catch (Exception ex)
                 {
-                    media = new Media { Digest = digest, Source = batch.Sources[resource.Key], Info = info!, Resource = resource, Streaming = prepared, Requested = prepared && !resource.Stream };
-                    groups.Add(digest, media); batch.Media.Add(media);
+                    batch.State = AudioPreparationState.Failed;
+                    ReportFileFailure(batch, resource.Path, ex.GetBaseException().Message, ex);
                 }
-                foreach (var definition in batch.Input.Events.Where(e => e.Resource == resource.Key))
-                {
-                    var evt = new Event { Definition = definition, Media = media, Declaration = Array.IndexOf(batch.Input.Events, definition) };
-                    batch.Events.Add(definition.Key, evt); media.Events.Add(evt);
-                }
-                // Only descriptors survive this pass. No WAV enters a registry.
             }
             foreach (var media in batch.Media)
             {
                 batch.Guard();
-                // Compatibility is a complete ordered recipe shape. Names and
-                // per-voice volumeDb are lookup/instance concerns; they do not alter
-                // the borrowed parent or sound structure. Never mutate a live Bank.
-                // Only generated parentless Sounds changed layout. Native-parent
-                // recipes and author-supplied Banks keep their existing cache key.
-                string layout = media.Resource.Kind == AudioResourceKind.Source && media.Events.Any(e => Parent(e.Definition.Route) == 0) ? "bank2:" : "";
-                media.Compatibility = layout + (media.Resource.Stream ? "stream:" : "short:") + string.Join(",", media.Events.Select(e => ((int)e.Definition.Use).ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + (int)e.Definition.Route + ":" + e.Definition.BankEvent + (e.Definition.Loop ? ":loop" : ":finite")));
-                if (media.Streaming) { media.References = 1; continue; }
-                var shared = Owned(batch.Owner).Where(b => b != batch && !b.Closed).SelectMany(b => b.Media).Distinct()
-                    .FirstOrDefault(m => m.Bank?.Loaded == true && m.Digest == media.Digest && m.Compatibility == media.Compatibility);
-                if (shared != null)
+                try { PrepareMedia(batch, media); }
+                catch (Exception ex)
                 {
-                    for (int i = 0; i < media.Events.Count; i++)
-                    { media.Events[i].Recipe = shared.Events[i].Recipe; media.Events[i].Media = shared; }
-                    shared.References++;
-                    continue;
+                    batch.State = AudioPreparationState.Failed;
+                    foreach (string path in batch.Input.Resources.Where(r => media.Events.Any(e => e.Definition.Resource == r.Key))
+                        .Select(r => r.Path).Append(media.Resource.Path).Distinct(StringComparer.Ordinal))
+                        ReportFileFailure(batch, path, ex.GetBaseException().Message, ex);
                 }
-                string prefix = "dtmapi.audio." + WwisePcmBank.Digest(System.Text.Encoding.UTF8.GetBytes(batch.Owner)) + "." + media.Digest + "." + batch.Generation;
-                media.BankId = WwisePcmBank.HashId(prefix + ".bank"); media.MediaId = WwisePcmBank.HashId(prefix + ".media");
-                // Public keys are ordinal Unicode identities. Wwise's name
-                // hashing folds ASCII case; encode the exact UTF-8 identity
-                // first so it cannot merge accepted keys during conversion.
-                foreach (var evt in media.Events) evt.Recipe = new WwisePcmBank.Recipe(prefix + ".event." + WwisePcmBank.Hex(System.Text.Encoding.UTF8.GetBytes(evt.Definition.Key)), Parent(evt.Definition.Route), Bus(evt.Definition.Route), evt.Definition.Loop);
-                uint[] ids = new[] { media.BankId, media.MediaId }.Concat(media.Events.SelectMany(e => new[] { e.Recipe.Sound, e.Recipe.Action, e.Recipe.Event })).ToArray();
-                if (ids.Any(nativeIds.Contains) || ids.Distinct().Count() != ids.Length || registrations.SelectMany(b => b.Media).Where(m => m != media && m.Bank != null).Any(m => ids.Contains(m.BankId) || ids.Contains(m.MediaId) || m.Events.Any(e => ids.Contains(e.Recipe.Sound) || ids.Contains(e.Recipe.Action) || ids.Contains(e.Recipe.Event))))
-                    throw new InvalidDataException("AudioNativeIdCollision");
-                media.Bytes = WwisePcmBank.Estimate(media.Info.DataLength, media.Events.Count, media.Events.Count(e => e.Recipe.Pitch != 0), media.Events.Count(e => e.Recipe.Loop), media.Events.Count(e => e.Recipe.Parent == 0));
-                if (media.Bytes > batch.Reserved) throw new InvalidDataException("AudioMemoryBudgetChanged");
-                media.References = 1; Load(media, batch);
             }
+            if (batch.State == AudioPreparationState.Failed) return;
             // Replace provisional descriptors only after every shared reference
             // has been acquired. Failure cleanup also follows the event mapping.
             for (int i = 0; i < batch.Media.Count; i++)
                 if (batch.Media[i].Events.Count != 0) batch.Media[i] = batch.Media[i].Events[0].Media;
             batch.Guard(); batch.State = AudioPreparationState.Ready; batch.Diagnostic = "";
-            log("Ready owner=" + batch.Owner + "; media=" + batch.Media.Count + "; events=" + batch.Events.Count + "; managedMediaBytes=0; nativeTemporaryBytes=0");
+        }
+        private static void DescribeResource(Batch batch, AudioResource resource, Dictionary<string, Media> groups)
+        {
+            bool prepared = batch.Sources[resource.Key] is IAudioStreamingSourceReference controlled && controlled.StreamingResource != null;
+            var description = prepared ? null : Describe(batch.Sources[resource.Key], batch.Input.Events.Where(e => e.Resource == resource.Key).All(e => e.Use == AudioUse.Music));
+            var info = description?.Item1; string digest = description?.Item2 ?? string.Join("\n", "prepared:", resource.Kind, resource.Stream, resource.Path, resource.Sha256, string.Join("\n", resource.Media), string.Join("\n", resource.Dependencies));
+            if (!prepared && resource.Sha256.Length != 0 && digest != resource.Sha256) throw new InvalidDataException("AudioResourceHashMismatch: " + resource.Path);
+            if (!groups.TryGetValue(digest, out var media))
+            {
+                media = new Media { Digest = digest, Source = batch.Sources[resource.Key], Info = info!, Resource = resource, Streaming = prepared, Requested = prepared && !resource.Stream };
+                groups.Add(digest, media); batch.Media.Add(media);
+            }
+            foreach (var definition in batch.Input.Events.Where(e => e.Resource == resource.Key))
+            {
+                var evt = new Event { Definition = definition, Media = media, Declaration = Array.IndexOf(batch.Input.Events, definition) };
+                batch.Events.Add(definition.Key, evt); media.Events.Add(evt);
+            }
+            // Only descriptors survive this pass. No WAV enters a registry.
+        }
+        private void PrepareMedia(Batch batch, Media media)
+        {
+            // Compatibility is a complete ordered recipe shape. Names and
+            // per-voice volumeDb are lookup/instance concerns; they do not alter
+            // the borrowed parent or sound structure. Never mutate a live Bank.
+            // Only generated parentless Sounds changed layout. Native-parent
+            // recipes and author-supplied Banks keep their existing cache key.
+            string layout = media.Resource.Kind == AudioResourceKind.Source && media.Events.Any(e => Parent(e.Definition.Route) == 0) ? "bank2:" : "";
+            media.Compatibility = layout + (media.Resource.Stream ? "stream:" : "short:") + string.Join(",", media.Events.Select(e => ((int)e.Definition.Use).ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + (int)e.Definition.Route + ":" + e.Definition.BankEvent + (e.Definition.Loop ? ":loop" : ":finite")));
+            if (media.Streaming) { media.References = 1; return; }
+            var shared = Owned(batch.Owner).Where(b => b != batch && !b.Closed).SelectMany(b => b.Media).Distinct()
+                .FirstOrDefault(m => m.Bank?.Loaded == true && m.Digest == media.Digest && m.Compatibility == media.Compatibility);
+            if (shared != null)
+            {
+                for (int i = 0; i < media.Events.Count; i++)
+                { media.Events[i].Recipe = shared.Events[i].Recipe; media.Events[i].Media = shared; }
+                shared.References++;
+                return;
+            }
+            string prefix = "dtmapi.audio." + WwisePcmBank.Digest(System.Text.Encoding.UTF8.GetBytes(batch.Owner)) + "." + media.Digest + "." + batch.Generation;
+            media.BankId = WwisePcmBank.HashId(prefix + ".bank"); media.MediaId = WwisePcmBank.HashId(prefix + ".media");
+            // Public keys are ordinal Unicode identities. Wwise's name
+            // hashing folds ASCII case; encode the exact UTF-8 identity
+            // first so it cannot merge accepted keys during conversion.
+            foreach (var evt in media.Events) evt.Recipe = new WwisePcmBank.Recipe(prefix + ".event." + WwisePcmBank.Hex(System.Text.Encoding.UTF8.GetBytes(evt.Definition.Key)), Parent(evt.Definition.Route), Bus(evt.Definition.Route), evt.Definition.Loop);
+            uint[] ids = new[] { media.BankId, media.MediaId }.Concat(media.Events.SelectMany(e => new[] { e.Recipe.Sound, e.Recipe.Action, e.Recipe.Event })).ToArray();
+            if (ids.Any(nativeIds.Contains) || ids.Distinct().Count() != ids.Length || registrations.SelectMany(b => b.Media).Where(m => m != media && m.Bank != null).Any(m => ids.Contains(m.BankId) || ids.Contains(m.MediaId) || m.Events.Any(e => ids.Contains(e.Recipe.Sound) || ids.Contains(e.Recipe.Action) || ids.Contains(e.Recipe.Event))))
+                throw new InvalidDataException("AudioNativeIdCollision");
+            media.Bytes = WwisePcmBank.Estimate(media.Info.DataLength, media.Events.Count, media.Events.Count(e => e.Recipe.Pitch != 0), media.Events.Count(e => e.Recipe.Loop), media.Events.Count(e => e.Recipe.Parent == 0));
+            if (media.Bytes > batch.Reserved) throw new InvalidDataException("AudioMemoryBudgetChanged");
+            media.References = 1; Load(media, batch);
         }
         internal static uint Parent(AudioRoute route) => route == AudioRoute.NativeAnimal ? WwisePcmBank.AnimalParent :
             Spatial(route) ? WwisePcmBank.MonsterParent : route == AudioRoute.Music ? WwisePcmBank.MusicParent : 0;
@@ -208,7 +241,10 @@ namespace DTMAPI.Modules.Audio
                     catch (Exception ex)
                     {
                         batch.State = AudioPreparationState.Failed; batch.Diagnostic = ex.GetBaseException().Message;
-                        log("PrepareFailed owner=" + batch.Owner + "; reason=" + batch.Diagnostic);
+                        reportErrorOnce(batch.Owner, "音频注册准备失败。", ex.ToString());
+                    }
+                    if (batch.State == AudioPreparationState.Failed)
+                    {
                         try { ReleaseBanks(batch); } catch (Exception cleanup) { batch.State = AudioPreparationState.CleanupPending; batch.Diagnostic += "; " + cleanup.Message; }
                     }
                 }
@@ -277,18 +313,19 @@ namespace DTMAPI.Modules.Audio
         {
             if (batch.Closed) { diagnostic = "Closed"; return false; }
             if (batch.State != AudioPreparationState.Ready) { diagnostic = "NotReady:" + batch.State + ":" + batch.Diagnostic; return false; }
-            var evt = batch.Events[key];
-            if (evt.Media.Streaming && !ReadyStreaming(batch, evt, out diagnostic)) return false;
-            // Preserve the old 50 ms Manbo cooldown intent: a skipped request
-            // leaves native audio available; no second backend or fake Post.
-            if (evt.LastStarted != long.MinValue && now - evt.LastStarted < evt.Definition.MinimumIntervalMs) { diagnostic = "Cooldown"; return false; }
             try
             {
-                var playback = PlayEvent(batch, evt, 0); started?.Invoke(playback); evt.LastStarted = now;
-                diagnostic = "PostStarted; owner=" + batch.Owner + "; generation=" + batch.Generation + "; event=" + evt.Definition.Key;
+                batch.Guard();
+                var evt = batch.Events[key];
+                if (evt.Media.Streaming && !ReadyStreaming(batch, evt, out diagnostic)) return false;
+                if (evt.LastStarted != long.MinValue && now - evt.LastStarted < evt.Definition.MinimumIntervalMs) { diagnostic = "Cooldown"; return false; }
+                var playback = TryPlayEvent(batch, evt, 0);
+                if (playback == null) { diagnostic = "AudioVoiceBudget"; return false; }
+                started?.Invoke(playback); evt.LastStarted = now;
+                diagnostic = string.Empty;
                 return true;
             }
-            catch (Exception ex) { diagnostic = "PostFailed:" + ex.GetBaseException().Message; return false; }
+            catch (Exception ex) { diagnostic = ReportReplacementFailure(batch.Owner, key, ex); return false; }
         }
         private AudioPlayback Play(Batch batch, string eventKey, float volumeDb, AudioPosition? position = null)
         {
@@ -297,16 +334,17 @@ namespace DTMAPI.Modules.Audio
                 throw new InvalidOperationException("AudioNotReadyOrUnknownEvent");
             var candidate = batch.Events[eventKey];
             if (candidate.Media.Streaming && !ReadyStreaming(batch, candidate, out string detail)) throw new InvalidOperationException("AudioNotReady:" + detail);
-            return PlayEvent(batch, batch.Events[eventKey], volumeDb, position);
+            return TryPlayEvent(batch, batch.Events[eventKey], volumeDb, position) ?? throw new InvalidOperationException("AudioVoiceBudget");
         }
         internal void StopSfx()
         {
             foreach (var batch in registrations)
                 foreach (var voice in batch.Voices.Where(v => !v.IsMusic).ToArray()) voice.Stop();
         }
-        private AudioPlayback PlayEvent(Batch batch, Event evt, float volumeDb, AudioPosition? position = null)
+        private AudioPlayback? TryPlayEvent(Batch batch, Event evt, float volumeDb, AudioPosition? position = null)
         {
-            var voice = StartVoice(batch, evt, volumeDb, position);
+            var voice = TryStartVoice(batch, evt, volumeDb, position);
+            if (voice == null) return null;
             bool spatial = Spatial(evt.Definition.Route);
             return new AudioPlayback(() => { if (!voice.Ended) voice.Stop(); }, () => voice.Ended,
                 paused => { if (!batch.Closed) { batch.Guard(); voice.Pause(paused); } },
@@ -325,18 +363,25 @@ namespace DTMAPI.Modules.Audio
             try
             {
                 if (batch.Events[selected.Definition.Key].Media.Streaming && !ReadyStreaming(batch, batch.Events[selected.Definition.Key], out diagnostic)) return null;
-                var voice = StartVoice(batch, batch.Events[selected.Definition.Key], 0, null, ended, invalidate);
-                diagnostic = "owner=" + batch.Owner + "; generation=" + batch.Generation + "; event=" + selected.Definition.Key;
+                var voice = TryStartVoice(batch, batch.Events[selected.Definition.Key], 0, null, ended, invalidate);
+                diagnostic = voice == null ? "AudioVoiceBudget" : string.Empty;
                 return voice;
             }
-            catch (Exception ex) { diagnostic = "PostFailed:" + ex.GetBaseException().Message; return null; }
+            catch (Exception ex) { diagnostic = ReportReplacementFailure(batch.Owner, selected.Definition.Key, ex); return null; }
         }
-        private OwnedSoundBank.Voice StartVoice(Batch batch, Event evt, float volumeDb, AudioPosition? position,
+        private string ReportReplacementFailure(string owner, string key, Exception error)
+        {
+            // LogOnce folds case; audio event names use ordinal identity.
+            string eventId = WwisePcmBank.Hex(System.Text.Encoding.UTF8.GetBytes(key));
+            warnOnce($"replacement:{owner}:{eventId}", $"播放 {owner} 的音频事件 {key} 失败，使用游戏原声：{error}");
+            return error.Message;
+        }
+        private OwnedSoundBank.Voice? TryStartVoice(Batch batch, Event evt, float volumeDb, AudioPosition? position,
             Action<SoundEndReceipt>? ended = null, Action? invalidate = null)
         {
             if (batch.Closed) throw new ObjectDisposedException("AudioRegistrationClosed");
             batch.Guard();
-            if (registrations.SelectMany(b => b.Media).Distinct().Sum(m => m.Bank?.VoiceCount ?? 0) >= 64) throw new InvalidOperationException("AudioVoiceBudget");
+            if (registrations.SelectMany(b => b.Media).Distinct().Sum(m => m.Bank?.VoiceCount ?? 0) >= 64) return null;
             bool spatial = Spatial(evt.Definition.Route);
             if (position.HasValue && !spatial) throw new InvalidOperationException("AudioPositionUnsupported");
             var voice = evt.Media.Bank!.Play(evt.Recipe.Event, AudioValidation.ToLinearVolume(evt.Definition.VolumeDb, volumeDb), false, spatial ? position ?? default(AudioPosition) : (AudioPosition?)null, ended, invalidate);
@@ -345,11 +390,11 @@ namespace DTMAPI.Modules.Audio
             return voice;
         }
         public AudioSnapshot Snapshot(string owner)
-            => Snapshot(owner, Owned(owner).ToArray());
-        private AudioSnapshot Snapshot(string owner, Batch[] batches)
+            => Snapshot(Owned(owner).ToArray());
+        private AudioSnapshot Snapshot(Batch[] batches)
         {
             if (batches.Length == 0) return new AudioSnapshot { State = AudioPreparationState.Released,
-                CacheBytes = streamingCache?.Bytes ?? 0, OwnerCacheBytes = streamingCache?.OwnerBytes(owner) ?? 0, FilePinCount = streamingCache?.Pins ?? 0,
+                FilePinCount = streamingCache?.Pins ?? 0,
                 PreparationWorkerCount = streamingCache?.Workers ?? 0, CacheDirectory = streamingCache?.Root ?? "" };
             var media = batches.SelectMany(b => b.Media).SelectMany(m => m.Events.Select(e => e.Media).Concat(new[] { m })).Distinct().ToArray();
             var state = batches.Any(b => b.State == AudioPreparationState.CleanupPending) ? AudioPreparationState.CleanupPending :
@@ -362,7 +407,7 @@ namespace DTMAPI.Modules.Audio
                 CleanupPendingCount = batches.Count(b => b.State == AudioPreparationState.CleanupPending), ReservedBytes = batches.Sum(b => b.Reserved),
                 MediaCount = media.Count(m => m.Bank?.Loaded == true), BankCount = media.Count(m => m.Bank?.Loaded == true), VoiceCount = media.Sum(m => m.Bank?.VoiceCount ?? 0),
                 ManagedMediaBytes = media.Sum(m => m.Bank?.ManagedBytes ?? 0), LoadedBankBytes = media.Where(m => m.Bank?.Loaded == true).Sum(m => (long)m.Bytes),
-                CacheBytes = streamingCache?.Bytes ?? 0, OwnerCacheBytes = streamingCache?.OwnerBytes(owner) ?? 0, FilePinCount = streamingCache?.Pins ?? 0,
+                FilePinCount = streamingCache?.Pins ?? 0,
                 PreparationWorkerCount = streamingCache?.Workers ?? 0, CacheDirectory = streamingCache?.Root ?? "" };
         }
         public int CountOwnerResources(string owner) { var snapshot = Snapshot(owner); return snapshot.RegistrationCount + snapshot.BankCount + snapshot.VoiceCount; }
@@ -374,7 +419,7 @@ namespace DTMAPI.Modules.Audio
             public AudioRegistrationSnapshot GetSnapshot()
             {
                 if (batch.State == AudioPreparationState.Released) return new AudioRegistrationSnapshot(AudioPreparationState.Released);
-                var value = engine.Snapshot(batch.Owner, new[] { batch });
+                var value = engine.Snapshot(new[] { batch });
                 return new AudioRegistrationSnapshot(value.State, value.Diagnostic);
             }
             public IAudioSound GetSound(string key)
@@ -410,7 +455,7 @@ namespace DTMAPI.Modules.Audio
             public bool Loop => batch.Input.Events[Declaration].Loop;
             public void Guard() { if (batch.Closed) throw new ObjectDisposedException("AudioSound"); batch.Guard(); }
             public AudioPlayback Play(float volumeDb = 0, AudioPosition? position = null) { Guard(); return engine.Play(batch, key, volumeDb, position); }
-            public bool TryPost(long now, Action<AudioPlayback>? started, out string diagnostic) { Guard(); return engine.TryPost(batch, key, now, out diagnostic, started); }
+            public bool TryPost(long now, Action<AudioPlayback>? started, out string diagnostic) => engine.TryPost(batch, key, now, out diagnostic, started);
         }
         private void ReleaseMedia(Batch batch, Media descriptor)
         {
@@ -449,7 +494,6 @@ namespace DTMAPI.Modules.Audio
             batch.Closed = true; batch.State = AudioPreparationState.CleanupPending;
             ReleaseBanks(batch);
             batch.State = AudioPreparationState.Released; registrations.Remove(batch);
-            log("Released owner=" + batch.Owner + "; generation=" + batch.Generation + "; remaining=0");
         }
         public int RemoveOwner(string owner)
         {

@@ -7,8 +7,8 @@ internal static class MusicWithdrawalChecks
 {
     internal static object Run(Action<bool, string> check, Action<Action, string> throws, Func<byte[]> wav)
     {
-        var trace = new List<string>(); var requests = new MusicRequests(trace.Add);
-        var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), trace.Add);
+        var trace = new List<string>(); var requests = new MusicRequests();
+        var driver = new Fake(); using var engine = AudioTestEngine.Create(driver, trace.Add);
         var manager = new NativeState(); var binding = new NativeMusicCancellation(typeof(NativeState));
         int natural = 0, cancelled = 0; bool failHandoff = false;
         IAudioRegistration Register(string key, string replacement = "PLAY_BGM_23") => engine.Register("Music.Withdrawal", 1,

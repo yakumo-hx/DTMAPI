@@ -98,7 +98,6 @@ namespace DTMAPI.ModConfigMenu
                 return PendingPreviewScope.CreateInactive();
 
             PendingPreviewScope scope = CreatePreviewScope(changed);
-            int appliedCount = 0;
             foreach (ConfigValueSnapshot value in changed)
             {
                 if (!isActive)
@@ -109,19 +108,16 @@ namespace DTMAPI.ModConfigMenu
                     item.ApplyRawValue(item.PendingValue);
                     if (!isActive)
                         return PendingPreviewScope.CreateInactive();
-                    appliedCount++;
                 }
                 catch (Exception ex)
                 {
                     if (!isActive)
                         return PendingPreviewScope.CreateInactive();
                     item.SetValidationError("Preview failed: " + ConfigMenuCallbackRunner.Describe(ex));
-                    RecordPreviewAudit("apply-pending", false, "changed=" + changed.Length.ToString(CultureInfo.InvariantCulture) + "; applied=" + appliedCount.ToString(CultureInfo.InvariantCulture) + "; failedItem=" + item.ItemId + "; " + ConfigMenuCallbackRunner.Describe(ex));
                     scope.Dispose();
                     return PendingPreviewScope.CreateInactive();
                 }
             }
-            RecordPreviewAudit("apply-pending", true, "changed=" + changed.Length.ToString(CultureInfo.InvariantCulture));
             return scope;
         }
 
@@ -274,12 +270,6 @@ namespace DTMAPI.ModConfigMenu
             var scope = new PendingPreviewScope(this, changed);
             previewScopes.Add(new WeakReference<PendingPreviewScope>(scope));
             return scope;
-        }
-
-        private void RecordPreviewAudit(string operation, bool success, string details)
-        {
-            if (isActive)
-                registry?.RecordPreviewAudit(Manifest, "scope", "ChangedItems", operation, success, details);
         }
 
         private void ThrowIfInactive()
@@ -435,8 +425,6 @@ namespace DTMAPI.ModConfigMenu
                 if (currentPage == null || !currentPage.IsActive)
                     return;
 
-                int restored = 0;
-                string firstFailure = string.Empty;
                 foreach (ConfigValueSnapshot value in values)
                 {
                     if (!currentPage.IsActive)
@@ -444,17 +432,12 @@ namespace DTMAPI.ModConfigMenu
                     try
                     {
                         value.Item.ApplyRawValue(value.Value);
-                        restored++;
                     }
                     catch (Exception ex)
                     {
                         value.Item.SetValidationError("Preview restore failed: " + ConfigMenuCallbackRunner.Describe(ex));
-                        if (string.IsNullOrWhiteSpace(firstFailure))
-                            firstFailure = "failedItem=" + value.Item.ItemId + "; " + ConfigMenuCallbackRunner.Describe(ex);
                     }
                 }
-                if (values.Length > 0)
-                    currentPage.RecordPreviewAudit("restore", string.IsNullOrWhiteSpace(firstFailure), "changed=" + values.Length.ToString(CultureInfo.InvariantCulture) + "; restored=" + restored.ToString(CultureInfo.InvariantCulture) + (string.IsNullOrWhiteSpace(firstFailure) ? string.Empty : "; " + firstFailure));
             }
         }
     }

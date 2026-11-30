@@ -8,9 +8,7 @@ namespace DTMAPI.Core.Runtime
     {
         Entering,
         Active,
-        Deactivating,
         InactiveRestartRequired,
-        Shutdown,
     }
 
     internal sealed class ModOwnerLifecycleCoordinator
@@ -33,37 +31,6 @@ namespace DTMAPI.Core.Runtime
             states[ownerId] = ModOwnerLifecycleState.Active;
         }
 
-        public bool BeginDeactivation(string ownerId)
-        {
-            if (!states.TryGetValue(ownerId, out ModOwnerLifecycleState state))
-                return false;
-            if (state == ModOwnerLifecycleState.Deactivating)
-                return false;
-
-            // Terminal states accept another cleanup pass after a participant failure.
-            states[ownerId] = ModOwnerLifecycleState.Deactivating;
-            return true;
-        }
-
-        public void CompleteDeactivation(string ownerId, bool shutdown, bool restartRequired)
-        {
-            RequireState(ownerId, ModOwnerLifecycleState.Deactivating);
-            if (shutdown)
-                states[ownerId] = ModOwnerLifecycleState.Shutdown;
-            else if (restartRequired)
-                states[ownerId] = ModOwnerLifecycleState.InactiveRestartRequired;
-            else
-                states.Remove(ownerId);
-        }
-
-        public void CancelDeactivation(
-            string ownerId,
-            ModOwnerLifecycleState previousState)
-        {
-            RequireState(ownerId, ModOwnerLifecycleState.Deactivating);
-            states[ownerId] = previousState;
-        }
-
         public void EnsureRegistrationAllowed(string ownerId)
         {
             if (!states.TryGetValue(ownerId, out ModOwnerLifecycleState state) ||
@@ -74,11 +41,6 @@ namespace DTMAPI.Core.Runtime
             }
         }
 
-        public bool IsActive(string ownerId)
-        {
-            return states.TryGetValue(ownerId, out ModOwnerLifecycleState state) && state == ModOwnerLifecycleState.Active;
-        }
-
         public bool RequiresRestart(string ownerId)
         {
             return states.TryGetValue(ownerId, out ModOwnerLifecycleState state) && state == ModOwnerLifecycleState.InactiveRestartRequired;
@@ -86,8 +48,7 @@ namespace DTMAPI.Core.Runtime
 
         public void RequireColdStart(string ownerId)
         {
-            if (!states.ContainsKey(ownerId))
-                states.Add(ownerId, ModOwnerLifecycleState.InactiveRestartRequired);
+            states[ownerId] = ModOwnerLifecycleState.InactiveRestartRequired;
         }
 
         public bool TryGetState(string ownerId, out ModOwnerLifecycleState state)
@@ -95,19 +56,12 @@ namespace DTMAPI.Core.Runtime
             return states.TryGetValue(ownerId, out state);
         }
 
-        public int Count => states.Count;
-
         public IReadOnlyCollection<string> GetRestartRequiredOwners()
         {
             return states
                 .Where(pair => pair.Value == ModOwnerLifecycleState.InactiveRestartRequired)
                 .Select(pair => pair.Key)
                 .ToArray();
-        }
-
-        public IReadOnlyCollection<string> GetOwners()
-        {
-            return states.Keys.ToArray();
         }
 
         private void RequireState(string ownerId, ModOwnerLifecycleState required)

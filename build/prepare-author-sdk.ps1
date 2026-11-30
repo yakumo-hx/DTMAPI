@@ -8,7 +8,8 @@ if(-not $OutputRoot){$OutputRoot=Join-Path $repo $(if($RequireReleaseArchive){'d
 $OutputRoot=[IO.Path]::GetFullPath($OutputRoot)
 if($Check){
     if($RequireReleaseArchive){
-        $archive=Join-Path $OutputRoot 'DTMAPI-AuthorSdk-0.7.5.zip'
+        $sdkVersion=[string]([xml](Get-Content -Raw -LiteralPath "$PSScriptRoot/dtmapi-runtime-version.props")).Project.PropertyGroup.DtmApiReleaseVersion
+        $archive=Join-Path $OutputRoot "DTMAPI-AuthorSdk-$sdkVersion.zip"
         if(-not (Test-Path -LiteralPath $archive -PathType Leaf)){throw "Author SDK archive is absent: $archive"}
     }else{
         $stage=Join-Path $repo "src/DTMAPI.AuthorSdk/bin/$Configuration/net8.0"

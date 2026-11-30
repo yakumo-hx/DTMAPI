@@ -46,8 +46,6 @@ namespace DTMAPI.RuntimeModules.Animals
                     return new AnimalVoiceBinding { SpeciesId = v.SpeciesId, Stage = v.Stage, NativeEvent = v.NativeEvent.ToUpperInvariant(), Sound = v.Sound };
                 }).ToArray();
                 var scope = owner.CreateContribution("animal-voices");
-                scope.UseProvider(AnimalModule.ProviderId);
-                scope.UseProvider(DTMAPI.AudioContent.AudioModule.ProviderId);
                 try
                 {
                     var release = new Release(scope);

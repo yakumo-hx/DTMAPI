@@ -24,7 +24,11 @@ internal sealed partial class NativeActions : IDisposable
     private readonly Func<PlantBasin, bool> couldHarvest = AccessTools.MethodDelegate<Func<PlantBasin, bool>>(
         AccessTools.DeclaredPropertyGetter(typeof(PlantBasin), "CouldHarvest"));
 
-    internal NativeActions(Func<ActionConfig> settings) => this.settings = settings;
+    internal NativeActions(Func<ActionConfig> settings, Action<string, Exception> report)
+    {
+        this.settings = settings;
+        this.report = report;
+    }
 
     internal void Install()
     {
@@ -91,15 +95,19 @@ internal sealed partial class NativeActions : IDisposable
     private static void Entered(AgentStateBase __instance, BodyController ___body)
     {
         var self = active;
-        if (self == null || ___body != DolocAPI.agent) return;
-        ActionKind kind = __instance is AgentStateTool || __instance is AgentStateWater ? ActionKind.Tool
-            : __instance is AgentStateEat ? ActionKind.Eat : self.scope.Current;
-        self.Bind(___body);
-        self.RestoreMotion();
-        float factor = self.settings().Factor(kind);
-        if (factor <= 1) return;
-        self.acceleratedState = __instance;
-        foreach (var clock in self.clocks) clock.Apply(factor);
+        try
+        {
+            if (self == null || ___body != DolocAPI.agent) return;
+            ActionKind kind = __instance is AgentStateTool || __instance is AgentStateWater ? ActionKind.Tool
+                : __instance is AgentStateEat ? ActionKind.Eat : self.scope.Current;
+            self.Bind(___body);
+            self.RestoreMotion();
+            float factor = self.settings().Factor(kind);
+            if (factor <= 1) return;
+            self.acceleratedState = __instance;
+            foreach (var clock in self.clocks) clock.Apply(factor);
+        }
+        catch (Exception ex) { self?.report(nameof(Entered), ex); }
     }
 
     private void Bind(BodyController nextBody)
@@ -120,18 +128,43 @@ internal sealed partial class NativeActions : IDisposable
         public bool IsAlive => animator != null;
     }
     private static void Leaving(AgentStateBase __instance)
-    { if (ReferenceEquals(active?.acceleratedState, __instance)) active?.RestoreMotion(); }
+    {
+        var self = active;
+        try
+        {
+            if (ReferenceEquals(self?.acceleratedState, __instance)) self?.RestoreMotion();
+        }
+        catch (Exception ex) { self?.report(nameof(Leaving), ex); }
+    }
     private static void Playing(BodyController __instance)
-    { var self = active; if (self != null && self.body == __instance) self.RestoreMotion(); }
+    {
+        var self = active;
+        try
+        {
+            if (self != null && self.body == __instance) self.RestoreMotion();
+        }
+        catch (Exception ex) { self?.report(nameof(Playing), ex); }
+    }
     private static void Drinking(ref float dt)
     {
         var self = active;
-        if (self == null) return;
-        var item = DolocAPI.SelectedItem;
-        dt *= ActionRules.DrinkClockFactor(self.settings().ContinuousDrink,
-            item != null && item is IEatable && item.name == DolocAPI.GlobalParameter.ItemRefBottleOfWater);
+        try
+        {
+            if (self == null) return;
+            var item = DolocAPI.SelectedItem;
+            dt *= ActionRules.DrinkClockFactor(self.settings().ContinuousDrink,
+                item != null && item is IEatable && item.name == DolocAPI.GlobalParameter.ItemRefBottleOfWater);
+        }
+        catch (Exception ex) { self?.report(nameof(Drinking), ex); }
     }
-    private static void NormalUpdate(float dt) => active?.TryAutoFill(dt);
+    private static void NormalUpdate(float dt) {
+        var self = active;
+        try
+        {
+            self?.TryAutoFill(dt);
+        }
+        catch (Exception ex) { self?.report(nameof(NormalUpdate), ex); }
+    }
     private static void Pausing() => active?.fill.Reset();
     private void TryAutoFill(float dt)
     {

@@ -5,6 +5,7 @@ using System.Reflection;
 using DTMAPI.Abstractions;
 using DolocTown;
 using DolocTown.Config;
+using DolocTown.GameData;
 using DolocTown.UI;
 using HarmonyLib;
 using UnityEngine;
@@ -17,57 +18,66 @@ namespace DTMAPI.MoreSaves
     internal sealed partial class MoreSavesNativePage : IMoreSavesPageHost, IMoreSavesRenameHost
     {
         private readonly GameDataUiState state;
-        private readonly object localSave;
+        private readonly LocalSave localSave;
         private readonly Func<string, string, string> translate;
         private readonly IMonitor monitor;
-        private readonly MethodInfo pathMethod;
-        private readonly Func<bool> ownsNative;
+        private static readonly AccessTools.FieldRef<DataPersistenceManager, LocalSave> SaveHandler =
+            AccessTools.FieldRefAccess<DataPersistenceManager, LocalSave>("fileDataHandler");
+        private static readonly AccessTools.FieldRef<GameDataUiState, int> NativeIndex =
+            AccessTools.FieldRefAccess<GameDataUiState, int>("currentIndex");
+        private static readonly AccessTools.FieldRef<GameDataSlot, Text> EmptyText =
+            AccessTools.FieldRefAccess<GameDataSlot, Text>("emptyTxt");
+        private static readonly MethodInfo NativeLoad = AccessTools.Method(typeof(GameDataUiState), "Load", new[] { typeof(bool), typeof(int) })
+            ?? throw new MissingMethodException(nameof(GameDataUiState), "Load");
+        private static MethodInfo SaveMethod(string name, params Type[] types) =>
+            AccessTools.Method(typeof(LocalSave), name, types) ?? throw new MissingMethodException(nameof(LocalSave), name);
+        private static readonly MethodInfo FullPath = SaveMethod("GetDataFullPath", typeof(int));
+        private static readonly MethodInfo BackupPath = SaveMethod("GetDataBackupPath", typeof(int));
+        private static readonly MethodInfo Decrypt = SaveMethod("TryDecryptData", typeof(string));
+        private static readonly MethodInfo FixIndex = SaveMethod("FixArchiveIndex", typeof(int), typeof(string), typeof(string).MakeByRefType());
+        private static readonly MethodInfo TempPath = SaveMethod("GetDataTempPath", typeof(int));
+        private static readonly MethodInfo PrevPath = SaveMethod("GetDataPrevPath", typeof(int), typeof(int));
+        private static readonly MethodInfo Rotate = SaveMethod("ScrollBackups", typeof(int), typeof(int));
+        private static readonly MethodInfo Encode = SaveMethod("GetDataToStore", typeof(object));
         private readonly MoreSavesArchiveStorage storage;
         private readonly MoreSavesArchiveRename rename;
-        private readonly FieldInfo nativeIndex = AccessTools.Field(typeof(GameDataUiState), "currentIndex");
         private GameObject? pager;
         private Button? previous;
         private Button? next;
         private Text? pageText;
-        private bool reopenOnRestore;
         internal MoreSavesPageSession Session { get; }
         internal GameDataPanel Panel { get; }
-        internal bool Restoring { get; private set; }
 
-        internal MoreSavesNativePage(GameDataUiState state, Func<bool> ownsNative, Func<string, string, string> translate, IMonitor monitor)
+        internal MoreSavesNativePage(GameDataUiState state, Func<string, string, string> translate, IMonitor monitor)
         {
             this.state = state;
             this.translate = translate;
             this.monitor = monitor;
-            this.ownsNative = ownsNative;
             Panel = DolocAPI.uiSystem.GetEntity<GameDataPanel>(state);
-            localSave = GetLocalSave();
-            pathMethod = AccessTools.Method(localSave.GetType(), "GetDataFullPath", new[] { typeof(int) });
-            Session = new MoreSavesPageSession(this, ownsNative);
+            localSave = SaveHandler(DolocAPI.dataPersistenceManager);
+            Session = new MoreSavesPageSession(this);
             storage = new MoreSavesArchiveStorage(this);
             rename = new MoreSavesArchiveRename(this);
         }
 
-        private static object GetLocalSave() => AccessTools.Field(DolocAPI.dataPersistenceManager.GetType(), "fileDataHandler").GetValue(DolocAPI.dataPersistenceManager);
-        public string PathFor(int index) => (string)pathMethod.Invoke(localSave, new object[] { index });
-        public string BackupPathFor(int index) => (string)AccessTools.Method(localSave.GetType(), "GetDataBackupPath", new[] { typeof(int) }).Invoke(localSave, new object[] { index });
-        public bool OwnsStorage => ownsNative() && ReferenceEquals(localSave, GetLocalSave());
-        public string Decode(string encoded) => (string)AccessTools.Method(localSave.GetType(), "TryDecryptData", new[] { typeof(string) }).Invoke(localSave, new object[] { encoded });
+        public string PathFor(int index) => (string)FullPath.Invoke(localSave, new object[] { index });
+        public string BackupPathFor(int index) => (string)BackupPath.Invoke(localSave, new object[] { index });
+        public string Decode(string encoded) => (string)Decrypt.Invoke(localSave, new object[] { encoded });
         public string CopyWithNativeIndex(string encoded, int targetIndex)
         {
             object[] args = { targetIndex, encoded, null! };
-            AccessTools.Method(localSave.GetType(), "FixArchiveIndex", new[] { typeof(int), typeof(string), typeof(string).MakeByRefType() }).Invoke(localSave, args);
+            FixIndex.Invoke(localSave, args);
             return (string)args[2];
         }
-        public bool DeleteNative(int index) => (bool)AccessTools.Method(localSave.GetType(), "DeleteGame", new[] { typeof(int) }).Invoke(localSave, new object[] { index });
+        public bool DeleteNative(int index) => localSave.DeleteGame(index);
         public bool CanRename => !DolocAPI.IsDataLoaded && ReferenceEquals(DolocAPI.userInput.CurrentState, state);
         public int NameLimit => DolocAPI.GlobalParameter.InputPlayerNameMaxLength;
         public string DefaultName => DolocAPI.GlobalParameter.PlayerDefaultName;
         public int BackupCount => DolocAPI.gameManager.backupCount;
-        public string TempPathFor(int index) => (string)AccessTools.Method(localSave.GetType(), "GetDataTempPath").Invoke(localSave, new object[] { index });
-        public string PrevPathFor(int index, int previous) => (string)AccessTools.Method(localSave.GetType(), "GetDataPrevPath").Invoke(localSave, new object[] { index, previous });
-        public void ScrollBackups(int index) => AccessTools.Method(localSave.GetType(), "ScrollBackups").Invoke(localSave, new object[] { index, BackupCount });
-        public string EncodeDocument(object document) => (string)AccessTools.Method(localSave.GetType(), "GetDataToStore").Invoke(localSave, new[] { document });
+        public string TempPathFor(int index) => (string)TempPath.Invoke(localSave, new object[] { index });
+        public string PrevPathFor(int index, int previous) => (string)PrevPath.Invoke(localSave, new object[] { index, previous });
+        public void ScrollBackups(int index) => Rotate.Invoke(localSave, new object[] { index, BackupCount });
+        public string EncodeDocument(object document) => (string)Encode.Invoke(localSave, new[] { document });
         public string SummaryName(MoreSavesArchive archive) => ((BaseArchiveData)archive.Data!).customPlayerName;
         public MoreSavesOperationResult Rename(MoreSavesArchive archive, string name, Func<bool> current) => rename.Rename(archive, name, current);
         public void RenderRenamed(int cell, MoreSavesArchive archive) => Panel.Render(cell, (BaseArchiveData)archive.Data!);
@@ -76,7 +86,6 @@ namespace DTMAPI.MoreSaves
         {
             try
             {
-                if (!ReferenceEquals(localSave, GetLocalSave())) throw new InvalidOperationException("Native save manager changed.");
                 string before = MoreSavesFileIdentity.ReadStamp(PathFor(index), out bool exists);
                 BaseArchiveData? data = exists ? ReadSummary(PathFor(index)) : null;
                 string after = MoreSavesFileIdentity.ReadStamp(PathFor(index), out bool stillExists);
@@ -85,7 +94,7 @@ namespace DTMAPI.MoreSaves
             }
             catch (Exception ex)
             {
-                monitor.Log("MoreSaves cannot read archive #" + (index + 1) + ": " + ex.GetType().Name + ": " + ex.Message, LogLevel.Warn);
+                monitor.LogOnce("read-" + index, $"读取第 {index + 1} 槽失败：{ex}", LogLevel.Warn);
                 return new MoreSavesArchive(index, ArchiveAvailability.Unavailable, string.Empty);
             }
         }
@@ -102,7 +111,7 @@ namespace DTMAPI.MoreSaves
         public bool Matches(MoreSavesArchive archive)
         {
             if (archive.Availability == ArchiveAvailability.Unavailable || archive.Identity.Length == 0) return false;
-            try { return ReferenceEquals(localSave, GetLocalSave()) && MoreSavesFileIdentity.ReadStamp(PathFor(archive.Index), out _) == archive.Identity; }
+            try { return MoreSavesFileIdentity.ReadStamp(PathFor(archive.Index), out _) == archive.Identity; }
             catch { return false; }
         }
 
@@ -125,7 +134,7 @@ namespace DTMAPI.MoreSaves
                 GameDataSlot slot = Panel.GetSlot(cell);
                 slot.SetIndex(archives[cell].Index);
                 if (archives[cell].Availability == ArchiveAvailability.Unavailable)
-                    ((Text)AccessTools.Field(typeof(GameDataSlot), "emptyTxt").GetValue(slot)).text = T("archive.unavailable", "Unavailable");
+                    EmptyText(slot).text = T("archive.unavailable", "Unavailable");
             }
             previous!.interactable = page > 0;
             next!.interactable = page + 1 < MoreSavesPageSession.PageCount;
@@ -134,7 +143,7 @@ namespace DTMAPI.MoreSaves
 
         public void Select(int globalIndex, int cell, ArchiveAvailability availability)
         {
-            nativeIndex.SetValue(state, globalIndex);
+            NativeIndex(state) = globalIndex;
             Panel.selectedIndex = cell;
             Panel.HighLightButton(Panel.btnConfirm);
             Panel.SetConfirmText(availability == ArchiveAvailability.Unavailable ? T("archive.unavailable", "Unavailable") :
@@ -147,9 +156,9 @@ namespace DTMAPI.MoreSaves
             if (!Session.IsOpen || !DolocAPI.UserInput.BaseIsCancelPressed) return;
             if (nameInput != null && nameInput.isFocused) return;
             GameObject? selected = EventSystem.current?.currentSelectedGameObject;
-            if (Panel.focusedOnFunctionButtons || (pager != null && selected != null && selected.transform.IsChildOf(pager.transform)) ||
-                (renameRoot != null && selected != null && selected.transform.IsChildOf(renameRoot.transform)))
-                Panel.GetSlot(Session.Cell).Select();
+            bool returnToSlot = Panel.focusedOnFunctionButtons || (pager != null && selected != null && selected.transform.IsChildOf(pager.transform)) ||
+                (renameRoot != null && selected != null && selected.transform.IsChildOf(renameRoot.transform));
+            if (returnToSlot) Panel.GetSlot(Session.Cell).Select();
             else DolocAPI.userInput.PopState();
         }
 
@@ -180,7 +189,7 @@ namespace DTMAPI.MoreSaves
         public void Load(bool isNew, int globalIndex)
         {
             // Delegate native new/load/error handling, with an index captured before the loading transition.
-            AccessTools.Method(typeof(GameDataUiState), "Load").Invoke(state, new object[] { isNew, globalIndex });
+            NativeLoad.Invoke(state, new object[] { isNew, globalIndex });
         }
 
         public void RejectLoad()
@@ -201,7 +210,7 @@ namespace DTMAPI.MoreSaves
                 result.Status == MoreSavesOperationStatus.Unavailable ? "unavailable" :
                 result.Status == MoreSavesOperationStatus.Changed ? "changed" :
                 result.Status == MoreSavesOperationStatus.CommittedUnverified ? "uncertain" : "failed";
-            monitor.Log("MoreSaves " + operation + " #" + (result.Index + 1) + ": " + result.Status + " " + result.Detail, LogLevel.Warn);
+            monitor.Log("第 " + (result.Index + 1) + " 槽操作失败（" + operation + "）：" + result.Status + " " + result.Detail, LogLevel.Warn);
             DolocAPI.ShowMessageBoxSmall(T(operation + "." + suffix, operation + ": " + suffix) + " (#" + (result.Index + 1) + ")");
         }
         public void Notice(string key) => DolocAPI.ShowMessageBoxSmall(T(key, key));
@@ -209,25 +218,10 @@ namespace DTMAPI.MoreSaves
 
         internal void Close() { Session.Close(); if (pager != null) pager.SetActive(false); if (renameRoot != null) renameRoot.SetActive(false); }
 
-        internal void Suspend()
+        internal void DiscardControls()
         {
-            reopenOnRestore |= Session.IsOpen;
-            Session.Retire();
-            if (renameRoot != null) { renameRoot.SetActive(false); UnityEngine.Object.Destroy(renameRoot); renameRoot = null; nameInput = null; renameButton = null; }
-            if (pager != null) { pager.SetActive(false); UnityEngine.Object.Destroy(pager); pager = null; }
-        }
-
-        internal void RestoreNative()
-        {
-            if (!reopenOnRestore || Panel == null) return;
-            Restoring = true;
-            try
-            {
-                nativeIndex.SetValue(state, 0);
-                AccessTools.Method(typeof(GameDataUiState), "Show").Invoke(state, null);
-                reopenOnRestore = false;
-            }
-            finally { Restoring = false; }
+            UnityEngine.Object.Destroy(pager);
+            UnityEngine.Object.Destroy(renameRoot);
         }
 
         private void EnsurePager()

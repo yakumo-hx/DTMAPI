@@ -1,4 +1,7 @@
 using System;
+using DolocTown;
+using DolocTown.UI;
+using HarmonyLib;
 using global::DTMAPI.Abstractions;
 
 namespace Yuuka.DTMAPI.AnimalHusbandryProgress
@@ -7,29 +10,53 @@ namespace Yuuka.DTMAPI.AnimalHusbandryProgress
     {
         private IDtmHelper helper = null!;
         private AnimalHusbandryConfig config = new AnimalHusbandryConfig();
-        private AnimalHusbandryNativeRuntime? runtime;
+        private static IMonitor monitor = null!;
+        private static AnimalHusbandryNativeRuntime runtime = null!;
 
         public override void Entry(IDtmHelper helper)
         {
-            if (runtime != null) throw new InvalidOperationException("AnimalHusbandryProgress has already entered.");
-            this.helper = helper ?? throw new ArgumentNullException(nameof(helper));
+            this.helper = helper;
+            monitor = helper.Monitor;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(AnimalHusbandryView).TypeHandle);
             var names = helper.ModRegistry.GetApi<IItemDisplayNameApi>("DTMAPI.GameBridge.DolocTown")
-                ?? throw new InvalidOperationException("Item display-name service is required.");
-            var resources = helper.GetRequiredService<IDtmOwnedResources>("0.7.0", "0.7.0");
-            var hooks = new AnimalHusbandryHookInstaller(helper.Monitor);
-            resources.Register(hooks);
-            runtime = new AnimalHusbandryNativeRuntime(helper.Monitor, names, helper.GetReflection(), hooks);
-            resources.Register(runtime);
+                ?? throw new InvalidOperationException("Item display names are unavailable.");
             config = helper.ReadConfig<AnimalHusbandryConfig>();
             config.Normalize();
-            runtime.Configure(config);
-            runtime.InstallHooksAtomically();
+            runtime = new AnimalHusbandryNativeRuntime(helper, names, config.ProgressColorHex);
             RegisterConfigMenu();
-            helper.Events.GameLoop.UpdateTicked += (_, __) => runtime.Update();
-            helper.Events.Save.SaveLoaded += (_, __) => runtime.ResetBoundary("SaveLoaded");
-            helper.Events.GameLoop.ReturnedToTitle += (_, __) => runtime.ResetBoundary("ReturnedToTitle");
-            helper.Monitor.Log("AnimalHusbandryProgress ready; owner=" + AnimalHusbandryHookInstaller.HarmonyOwner + "; patches=" + hooks.InstalledPatchCount + ".");
+            helper.Events.Save.SaveLoaded += (_, __) => runtime.Close();
+            helper.Events.GameLoop.ReturnedToTitle += (_, __) => runtime.Close();
+            var harmony = new Harmony("Yuuka.DTMAPI.AnimalHusbandryProgress.Native");
+            harmony.Patch(AccessTools.Constructor(typeof(AnimalFullInfoData), new[] { typeof(Animal) }), postfix: Callback(nameof(TrackAnimal)));
+            harmony.Patch(AccessTools.Method(typeof(AnimalViewer), "Show", new[] { typeof(AnimalFullInfoData) }),
+                postfix: Callback(nameof(Show)), finalizer: Callback(nameof(ShowFailed)));
+            harmony.Patch(AccessTools.Method(typeof(AnimalPanelUiState), "Unregister", Type.EmptyTypes), postfix: Callback(nameof(Close)));
         }
+
+        private static HarmonyMethod Callback(string name) => new HarmonyMethod(typeof(ModEntry), name);
+        private static void TrackAnimal(AnimalFullInfoData __instance, Animal __0)
+        {
+            try { runtime.Track(__instance, __0); }
+            catch (Exception ex) { Report(nameof(TrackAnimal), ex); }
+        }
+        private static void Show(AnimalFullInfoData __0, ProgressBar ___moodBar)
+        {
+            try { runtime.Show(__0, ___moodBar); }
+            catch (Exception ex) { Report(nameof(Show), ex); Close(); }
+        }
+        private static void ShowFailed(Exception? __exception)
+        {
+            if (__exception == null) return;
+            try { runtime.Close(); }
+            catch (Exception ex) { Report(nameof(ShowFailed), ex); }
+        }
+        private static void Close()
+        {
+            try { runtime.Close(); }
+            catch (Exception ex) { Report(nameof(Close), ex); }
+        }
+        private static void Report(string callback, Exception ex) =>
+            monitor.LogOnce(callback, callback + ": " + ex, LogLevel.Error);
 
         private void RegisterConfigMenu()
         {
@@ -39,7 +66,7 @@ namespace Yuuka.DTMAPI.AnimalHusbandryProgress
             {
                 config.Normalize();
                 helper.WriteConfig(config);
-                runtime!.Configure(config);
+                runtime.SetColor(config.ProgressColorHex);
             });
             menu.SetDisplayName(helper.ModManifest, () => T("mod.name", "Animal produce progress"));
             menu.AddColorPresetOption(helper.ModManifest, () => T("config.colorPreset.name", "Color preset"), () => string.Empty,
@@ -54,7 +81,7 @@ namespace Yuuka.DTMAPI.AnimalHusbandryProgress
                 });
             Func<bool> custom = () => string.Equals(config.ColorPreset, "Custom", StringComparison.OrdinalIgnoreCase);
             menu.AddTextOption(helper.ModManifest, () => T("config.fillColor.name", "Fill color"), () => string.Empty,
-                () => config.ProgressColorHex, value => config.ProgressColorHex = value, custom, custom);
+                () => config.ProgressColorHex, value => config.ProgressColorHex = value, () => true, custom);
         }
         private string T(string key, string fallback) => helper.Translation.Get(key, fallback);
     }

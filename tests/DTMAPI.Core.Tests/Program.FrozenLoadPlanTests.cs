@@ -12,53 +12,6 @@ namespace DTMAPI.UnitTests
 {
     internal static partial class Program
     {
-        private static void ColdFixedPlansIgnoreDisabledOptionalSources()
-        {
-            string? previous = UseTempPersistentRoot();
-            DtmApiRuntime? runtime = null;
-            try
-            {
-                string game = NewTempGameDir();
-                runtime = new DtmApiRuntime(new FakeHost(game));
-                var orderMods = typeof(DtmApiRuntime).GetMethod("OrderMods", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                foreach (string scenario in new[] { "independent", "disabled-optional", "required-control" })
-                foreach (bool reversed in new[] { false, true })
-                {
-                    DiscoveredMod Node(string id, int priority, bool enabled = true)
-                    {
-                        var manifest = new ManifestModel { UniqueID = id, Name = id, Author = "Test", Version = "1.0.0", Type = "ContentPack" };
-                        string root = Path.Combine(game, id);
-                        return new DiscoveredMod(manifest, root, Path.Combine(root, "manifest.json"), "Local", null,
-                            enabled, false, "Local." + id, true, "", officialPriority: priority);
-                    }
-                    var a = Node("A", 10); var b = Node("B", 20); var c = Node("C", 30, scenario != "disabled-optional");
-                    if (scenario != "independent")
-                        a.Manifest.DependencyModels.Add(new ManifestDependencyModel { UniqueID = "C", Required = scenario == "required-control" });
-                    DiscoveredMod[] discovered = reversed ? new[] { c, b, a } : new[] { a, b, c };
-                    object?[] arguments = { discovered, null };
-                    var legacyOrder = (IReadOnlyList<DiscoveredMod>)orderMods.Invoke(runtime, arguments)!;
-                    Assert(((HashSet<string>)arguments[1]!).Count == 0, "These cold-plan cases contain no cycles.");
-                    using var loader = new DependencyAssemblyLoader(discovered, Array.Empty<KeyValuePair<string, string>>(),
-                        _ => { }, game);
-                    var legacyPlan = new FrozenModLoadPlan(legacyOrder.Where(mod => mod.OfficialEnabled), _ => { });
-                    var packagePlan = new FrozenModLoadPlan(loader.Plan.LoadOrder.Select(id => discovered.Single(mod => mod.Manifest.UniqueID == id)), _ => { });
-                    string[] expected = scenario == "independent" ? new[] { "A", "B", "C" } :
-                        scenario == "required-control" ? new[] { "B", "C", "A" } : new[] { "A", "B" };
-                    string label = scenario + ", reversed=" + reversed;
-                    Assert(loader.Plan.Blocked.Count == 0 && legacyPlan.Entries.Select(row => row.Owner).SequenceEqual(expected) &&
-                        packagePlan.Entries.Select(row => row.Owner).SequenceEqual(expected), "Both cold plans must have the specified order: " + label);
-                    for (int index = 0; index < expected.Length; index++)
-                    {
-                        DiscoveredMod owner = discovered.Single(mod => mod.Manifest.UniqueID == expected[index]);
-                        Assert(legacyPlan.Resolve(owner) == index && packagePlan.Resolve(owner) == index, "Both frozen LoadIndex values must match: " + label + ", " + owner.Manifest.UniqueID);
-                    }
-                    if (!c.OfficialEnabled)
-                        Assert(legacyPlan.Resolve(c) == null && packagePlan.Resolve(c) == null, "Disabled C has no frozen index in either path.");
-                }
-            }
-            finally { runtime?.NotifyRuntimeShutdown("cold-fixed-plan-test"); RestorePersistentRoot(previous); }
-        }
-
         private static void LegacyColdPlanKeepsRequiredDependencyRejection()
         {
             foreach (bool missing in new[] { false, true })
@@ -79,16 +32,16 @@ namespace DTMAPI.UnitTests
                     WriteOfficialModInfos(persistent, new OfficialModInfoTestEntry("Local.A", true, "Local", 10),
                         new OfficialModInfoTestEntry("Local.B", true, "Local", 20), new OfficialModInfoTestEntry("Local.C", false, "Local", 30));
                     var host = new FakeHost(game);
-                    runtime = new DtmApiRuntime(host); runtime.Start();
+                    runtime = new DtmApiRuntime(host); runtime.Start(string.Empty);
                     Assert(runtime.LoadedMods.Select(mod => mod.Manifest.UniqueID).SequenceEqual(new[] { "B" }) &&
-                        runtime.CreateSnapshot().Errors.Any(error => error.Owner == "A" && error.Details.Contains("C")), "Missing/disabled required C still rejects A at the actual legacy load gate.");
+                        runtime.Diagnostics.GetErrors().Any(error => error.Owner == "A" && error.Details.Contains("C")), "Missing/disabled required C still rejects A at the actual legacy load gate.");
                     Assert(runtime.ResolveOwnerLoadIndex(runtime.LoadedMods.Single().Manifest) == 0, "The unified preflight plan gives the first admitted owner index zero.");
                     using var loader = new DependencyAssemblyLoader(runtime.DiscoveredMods, Array.Empty<KeyValuePair<string, string>>(),
                         _ => { }, game);
                     Assert(loader.Plan.Blocked.ContainsKey("A") && loader.Plan.LoadOrder.SequenceEqual(new[] { "B" }),
                         "The package path still rejects missing/disabled required C during preflight.");
                 }
-                finally { runtime?.NotifyRuntimeShutdown("cold-required-plan-test"); RestorePersistentRoot(previous); }
+                finally { runtime?.NotifyRuntimeShutdown(); RestorePersistentRoot(previous); }
             }
         }
 
@@ -145,7 +98,7 @@ namespace DTMAPI.UnitTests
                     new OfficialModInfoTestEntry("Local.New", extra, "Local", 99));
                 Enable(10, 20, 30);
                 var host = new FakeHost(game);
-                runtime = new DtmApiRuntime(host); runtime.Start();
+                runtime = new DtmApiRuntime(host); runtime.Start(string.Empty);
                 Assert(runtime.LoadedMods.Select(mod => mod.Manifest.UniqueID).SequenceEqual(new[] { "Plan.B", "Plan.C", "Plan.A" }), "Actual legacy Runtime path selects B,C,A after official source discovery.");
                 IManifest Owner(string id) => runtime.LoadedMods.Single(mod => mod.Manifest.UniqueID == id).Manifest;
                 IManifest aOwner = Owner("Plan.A"), bOwner = Owner("Plan.B"), cOwner = Owner("Plan.C");
@@ -182,11 +135,16 @@ namespace DTMAPI.UnitTests
                 Assert(newAVersion.Version == "2.0.0" && ReferenceEquals(Owner("Plan.A"), aOwner) && aOwner.Version == "1.0.0" &&
                     runtime.ResolveOwnerLoadIndex(aOwner) == 3 && runtime.ResolveOwnerLoadIndex(newAVersion) == null,
                     "A changed version does not replace the running manifest or reuse its frozen plan identity.");
-                runtime.DeactivateOwner("Plan.B", ModOwnerCleanupReason.EntryFailed, shutdown: false);
+                Pack("New", "Plan.Renamed");
+                runtime.NotifyWorkshopModListChanged();
+                runtime.NotifyWorkshopModListChanged();
+                Assert(runtime.GetModPackages().Any(mod => mod.UniqueID == "Plan.Renamed") &&
+                    runtime.ModRegistry.IsLoaded("Plan.New"), "Refreshing twice preserves the running package after an in-place ID change.");
+                runtime.RollbackFailedEntry("Plan.B");
                 Assert(!runtime.ModRegistry.IsLoaded("Plan.B") && runtime.ResolveOwnerLoadIndex(aOwner) == 3 && runtime.ResolveOwnerLoadIndex(cOwner) == 2,
                     "Explicit owner cleanup remains available and does not compact the surviving process plan.");
             }
-            finally { runtime?.NotifyRuntimeShutdown("fixed-plan-test"); RestorePersistentRoot(previous); }
+            finally { runtime?.NotifyRuntimeShutdown(); RestorePersistentRoot(previous); }
         }
 
         private static void LegacyLoadPlanKeepsOptionalCycleAdmission()
@@ -199,10 +157,10 @@ namespace DTMAPI.UnitTests
                 foreach (string id in new[] { "A", "B", "C" })
                     WriteManifest(game, id, "{\"UniqueID\":\"" + id + "\",\"Name\":\"Cycle\",\"Author\":\"Test\",\"Version\":\"1.0.0\",\"Type\":\"ContentPack\",\"Dependencies\":[" +
                         (id == "C" ? "" : "{\"UniqueID\":\"" + (id == "A" ? "B" : "A") + "\",\"Required\":false}") + "]}");
-                runtime = new DtmApiRuntime(new FakeHost(game)); runtime.Start();
+                runtime = new DtmApiRuntime(new FakeHost(game)); runtime.Start(string.Empty);
                 Assert(runtime.LoadedMods.Select(mod => mod.Manifest.UniqueID).OrderBy(id => id).SequenceEqual(new[] { "A", "B", "C" }), "Optional ordering cycles are broken deterministically without rejecting usable owners.");
             }
-            finally { runtime?.NotifyRuntimeShutdown("fixed-plan-cycle-test"); RestorePersistentRoot(previous); }
+            finally { runtime?.NotifyRuntimeShutdown(); RestorePersistentRoot(previous); }
         }
     }
 }

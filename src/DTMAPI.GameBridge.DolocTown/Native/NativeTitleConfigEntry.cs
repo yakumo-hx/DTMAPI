@@ -11,6 +11,7 @@ namespace DTMAPI.GameBridge.DolocTown.Native
     {
         private readonly DtmApiRuntime runtime;
         private readonly HarmonyPatcher patcher;
+        private readonly Func<string> getLabel;
         private Action? open;
         private FieldInfo? actionsField;
         private FieldInfo? callbackField;
@@ -25,10 +26,11 @@ namespace DTMAPI.GameBridge.DolocTown.Native
         private bool degraded;
         private static NativeTitleConfigEntry? active;
 
-        internal NativeTitleConfigEntry(DtmApiRuntime runtime, Action open)
+        internal NativeTitleConfigEntry(DtmApiRuntime runtime, Action open, Func<string> getLabel)
         {
             this.runtime = runtime;
             this.open = open;
+            this.getLabel = getLabel;
             patcher = new HarmonyPatcher(runtime, "dtmapi.title-settings.entry");
         }
 
@@ -54,7 +56,7 @@ namespace DTMAPI.GameBridge.DolocTown.Native
                 bool prefix = patcher.TryPatchPrefix(home!.AssemblyQualifiedName!, "RenderTextMenu", Callback(nameof(BeforeRender)), 0);
                 bool unregister = patcher.TryPatchPostfix(home.AssemblyQualifiedName!, "Unregister", Callback(nameof(AfterUnregister)), 0);
                 if (!prefix || !unregister) throw new InvalidOperationException("Native title entry hooks unavailable.");
-                runtime.SetHookStatus("UI.NativeTitleConfigEntry", "installed", "HomePageUiState.RenderTextMenu/Unregister", "Owned action before native Quit; native navigation and click dispatch retained.");
+                patcher.LogInstall("UI.NativeTitleConfigEntry", true, "HomePageUiState.RenderTextMenu/Unregister");
                 // Bootstrap may first tick after the native title has already rendered.
                 object? current = GetCurrentUiState();
                 if (current != null && home.IsInstanceOfType(current)) render.Invoke(current, null);
@@ -73,22 +75,6 @@ namespace DTMAPI.GameBridge.DolocTown.Native
         }
 
         private static MethodInfo Callback(string name) => typeof(NativeTitleConfigEntry).GetMethod(name, BindingFlags.Public | BindingFlags.Static)!;
-
-        internal static string GetLabel(string? language)
-        {
-            switch (language?.ToLowerInvariant())
-            {
-                case "zh-cn": return "Mod 配置";
-                case "zh-tw": return "Mod 設定";
-                case "ja": return "Mod設定";
-                case "ko": return "Mod 설정";
-                case "pt-br": return "Ajustes de Mods";
-                case "fr": return "Options des mods";
-                case "de": return "Mod-Optionen";
-                case "ru": return "Настройки модов";
-                default: return "Mod Settings";
-            }
-        }
 
         public static void BeforeRender(object __instance) => active?.EnsureAction(__instance);
         public static void AfterUnregister(object __instance)
@@ -109,11 +95,10 @@ namespace DTMAPI.GameBridge.DolocTown.Native
                     Detach();
                     state = instance;
                     actions = list;
-                    owned = constructor!.Invoke(new object[] { -1, new Func<string>(() => GetLabel(DolocTownLanguageProvider.GetCurrentLanguage())), new Action(Activate) });
+                    owned = constructor!.Invoke(new object[] { -1, getLabel, new Action(Activate) });
                 }
                 if (!OwnedTitleMenuAction.Ensure(list, owned!, IsNativeQuit, out bool changed))
                     throw new InvalidOperationException("Expected exactly one native Quit action at the end; title list left unchanged.");
-                if (changed) runtime.RuntimeMonitor.Log("DTMAPI native title config action inserted before Quit; count=" + list.Count + ".");
             }
             catch (Exception ex) { ReportDegraded(ex); }
         }
@@ -130,7 +115,6 @@ namespace DTMAPI.GameBridge.DolocTown.Native
         private void Activate()
         {
             if (disposed || runtime.UI.IsOpen || !runtime.UI.InputContext.Equals("HomePageUiState", StringComparison.OrdinalIgnoreCase)) return;
-            runtime.RuntimeMonitor.Log("DTMAPI native title config action confirmed.");
             open?.Invoke();
         }
 
@@ -149,7 +133,7 @@ namespace DTMAPI.GameBridge.DolocTown.Native
         {
             if (degraded) return;
             degraded = true;
-            runtime.SetHookStatus("UI.NativeTitleConfigEntry", "degraded", "Native title action shape", ex.GetType().Name + ": " + ex.Message);
+            runtime.RuntimeMonitor.Log("标题菜单无法打开 Mod 配置：" + ex.GetType().Name + ": " + ex.Message, DTMAPI.Abstractions.LogLevel.Warn);
         }
 
         public void Dispose()

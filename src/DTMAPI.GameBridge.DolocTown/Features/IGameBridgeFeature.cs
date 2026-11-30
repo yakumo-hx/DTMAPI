@@ -8,10 +8,6 @@ namespace DTMAPI.GameBridge.DolocTown
 
         void RegisterApis(IManifest manifest);
 
-        void PublishHookStatuses();
-
-        void Update();
-
         void SaveLoaded(bool isNewGame);
 
         void ReturnedToTitle();

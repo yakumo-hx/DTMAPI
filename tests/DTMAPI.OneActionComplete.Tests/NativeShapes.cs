@@ -92,17 +92,6 @@ internal static class DolocAPI
     public static bool HasEnoughEnergyForUsingTool() => Energy > 0;
     public static bool CostToolEnergy() { if (Energy <= 0) return false; Energy--; return true; }
 }
-namespace Yuuka.DTMAPI.OneActionComplete
-{
-    internal sealed class OneActionHookInstaller
-    {
-        internal static bool FailCleanup;
-        internal OneActionHookInstaller(IMonitor monitor) { }
-        internal int InstalledPatchCount { get; private set; }
-        internal void InstallAtomically() => InstalledPatchCount = 4;
-        internal void UnpatchOwnedHooks() { if (FailCleanup) throw new InvalidOperationException("unpatch"); InstalledPatchCount = 0; }
-    }
-}
 namespace DolocTown.GameData
 {
     internal sealed class ElectronicComponentGeneratorFuel

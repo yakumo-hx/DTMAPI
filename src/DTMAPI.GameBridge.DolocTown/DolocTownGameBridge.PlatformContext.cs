@@ -34,8 +34,7 @@ namespace DTMAPI.GameBridge.DolocTown
             var enterRoom = HarmonyTargetSignature.Exact("DolocTown.Room", "System.Void");
             if (!platformRoomEnterPrefix) platformRoomEnterPrefix = patcher.TryPatchPrefix("DolocTown.Room, Assembly-CSharp", "OnEnterRoom", Callback(nameof(DolocTownHookCallbacks.PlatformWorldTransitionPrefix)), enterRoom);
             if (!platformRoomEnterPostfix) platformRoomEnterPostfix = patcher.TryPatchPostfix("DolocTown.Room, Assembly-CSharp", "OnEnterRoom", Callback(nameof(DolocTownHookCallbacks.PlatformRoomEnteredPostfix)), enterRoom);
-            runtime.SetHookStatus("Platform.Context", PlatformContextHooksReady ? "experimental" : "pending", "GameBridge native lifecycle boundaries",
-                PlatformContextHooksReady ? "Candidate boundaries installed; ready requires fresh successful load/new-game, room entry and a normal native frame. PN-009/020 validation required." : "Incomplete native boundaries; world scope remains unavailable.");
+            patcher.LogInstall("Platform.Context", PlatformContextHooksReady, "GameBridge native lifecycle boundaries");
         }
 
         internal void ResetPlatformWorldObservation() { platformCompletedRoom = null; }

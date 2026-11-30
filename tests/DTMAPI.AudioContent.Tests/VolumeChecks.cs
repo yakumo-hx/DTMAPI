@@ -22,7 +22,7 @@ internal static class VolumeChecks
         throws(() => AudioContentReader.Parse(json.Replace("volumeDb", "gain")), "Legacy gain is not a second control field.");
         foreach (var channel in new[] { AudioRoute.Actor, AudioRoute.Ui, AudioRoute.Ambience })
         {
-            var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), _ => { });
+            var driver = new Fake(); using var engine = AudioTestEngine.Create(driver);
             using var lease = engine.Register("Volume.Test", 0, new AudioRegistration {
                 Resources = new[] { new AudioResource { Key = "r", Path = "r.wav" } },
                 Events = new[] { new AudioEvent { Key = "e", Resource = "r", Route = channel, VolumeDb = -12, ReplaceNativeEvent = "PLAY_VOLUME_TEST" } }

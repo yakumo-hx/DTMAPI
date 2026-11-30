@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.Serialization;
-using System.Diagnostics;
 using System.Text;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
 using DTMAPI.Internal.Authoring;
 using DTMAPI.Core.Json;
 using DTMAPI.Core.Runtime;
@@ -16,39 +16,35 @@ namespace DTMAPI.Core.Manifesting
         public ManifestModel Read(string path)
         {
             byte[] bytes = File.ReadAllBytes(path);
-            string json;
-            using (var stream = new MemoryStream(bytes))
-            using (var text = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: true))
-                json = text.ReadToEnd();
-            IReadOnlyList<string> properties = PackageDependencyContract.Object(PackageDependencyContract.ReadJson(bytes)).Keys.ToArray();
-            ManifestModel model = JsonFile.Deserialize<ManifestModel>(json);
+            // Report invalid UTF-8 at its offset in the file. The XML reader reports a token-relative offset.
+            new UTF8Encoding(false, true).GetCharCount(bytes);
+            var document = PackageDependencyContract.ReadJson(bytes);
+            var fields = PackageDependencyContract.Object(document);
+            ManifestModel model;
+            using (var reader = document.CreateReader())
+                model = (ManifestModel)new DataContractJsonSerializer(typeof(ManifestModel)).ReadObject(reader);
             model.Normalize();
             // Legacy format selector is only an ownership convention, never a proof requirement.
-            model.NativeContractSelected = properties.Contains("NativeContractVersion");
+            model.NativeContractSelected = fields.ContainsKey("NativeContractVersion");
             if (model.ManifestVersion != 0 && model.ManifestVersion != 2)
                 throw new InvalidDataException("manifest-format-unsupported: " + model.ManifestVersion + "; update DTMAPI.");
-            if (Version.TryParse(model.MinimumDTMApiVersion, out var minimum) && minimum > Version.Parse(DtmApiBuildVersion.ReleaseVersion))
-                return model; // Keep a visible api-too-new row; do not parse a newer runtime contract.
-            byte[]? infoBytes = null;
+            if (PackageSemanticVersion.CompareRuntimeToMinimum(DtmApiBuildVersion.ReleaseVersion, model.MinimumDTMApiVersion) < 0)
+                return model; // Keep the upgrade message even if a newer dependency format is unknown.
             if (model.ManifestVersion == 2)
             {
                 string root = RuntimePackage.FindRoot(path);
                 string info = Path.Combine(root, "info.json");
                 if (File.Exists(info))
                 {
-                    infoBytes = File.ReadAllBytes(info);
-                    var fields = PackageDocumentFacts.ReadInfo(infoBytes, out string warning);
+                    var metadata = PackageDocumentFacts.ReadInfo(File.ReadAllBytes(info), out string warning);
                     model.InfoReadWarning = warning;
-                    string Field(string key) => fields.TryGetValue(key, out var value) ? value : "";
+                    string Field(string key) => metadata.TryGetValue(key, out var value) ? value : "";
                     model.Name = Field("name"); model.Author = Field("author");
                     model.Description = Field("description"); model.Version = Field("version");
                 }
                 else { model.Name = ""; model.Author = ""; model.Description = ""; model.Version = ""; }
             }
-            model.DependencyContract = PackageDependencyContract.ReadManifest(bytes);
-            if (properties.Any(property => property.Equals("ContentPackFor", StringComparison.OrdinalIgnoreCase)))
-                model.ContentPackBinding = ContentPackBinding.Read(bytes);
-            model.Normalize();
+            model.PackageDependencies = PackageDependencyContract.ReadManifest(fields).Dependencies;
             if (string.IsNullOrWhiteSpace(model.UniqueID))
                 throw new InvalidDataException("manifest 缺少 UniqueID。");
             if (string.IsNullOrWhiteSpace(model.Name))
@@ -68,89 +64,52 @@ namespace DTMAPI.Core.Manifesting
         private readonly StartupPackageReadTransaction? packageReads;
         private readonly List<string> errors = new List<string>();
         private readonly List<string> warnings = new List<string>();
-        private readonly List<AuthorSourceSelectionDecision> sourceSelectionDecisions = new List<AuthorSourceSelectionDecision>();
+        private readonly List<UnreadablePackage> unreadable = new List<UnreadablePackage>();
         private readonly NativeWorkshopSubscriptionSnapshot workshopSubscriptions;
-        private readonly AuthorSourceSelectionState authorSourceState;
 
         public ModScanner(
             RuntimePaths paths,
             NativeWorkshopSubscriptionSnapshot? workshopSubscriptions = null,
-            AuthorSourceSelectionState? authorSourceState = null,
             StartupPackageReadTransaction? packageReads = null)
         {
             this.paths = paths;
             this.packageReads = packageReads;
             classifier = new ManagedModClassifier();
             this.workshopSubscriptions = workshopSubscriptions ?? NativeWorkshopSubscriptionSnapshot.Unavailable("snapshot not supplied");
-            this.authorSourceState = authorSourceState ?? new AuthorSourceSelectionState(paths.GamePath, false, string.Empty, Array.Empty<AuthorSourceSelection>(), string.Empty, string.Empty);
         }
 
         public IReadOnlyList<string> Errors => errors;
         public IReadOnlyList<string> Warnings => warnings;
-        public string OfficialLocalModsRoot { get; private set; } = string.Empty;
-        public bool OfficialLocalModsRootExists { get; private set; }
-        public int OfficialLocalDirectoryCount { get; private set; }
-        public string OfficialEnablementFilePath { get; private set; } = string.Empty;
-        public bool OfficialEnablementFileExists { get; private set; }
-        public int OfficialEnablementEntryCount { get; private set; }
-        public long ManifestScanElapsedMilliseconds { get; private set; }
-        public long OfficialModsScanElapsedMilliseconds { get; private set; }
-        public long WorkshopScanElapsedMilliseconds { get; private set; }
-        public long ContentQueryElapsedMilliseconds { get; private set; }
-        public string SourceSelectionSummary { get; private set; } = string.Empty;
-        public IReadOnlyList<AuthorSourceSelectionDecision> SourceSelectionDecisions => sourceSelectionDecisions.ToArray();
-
+        // 找到了但读不了的包：manifest 读不出来，或者选中的那份包内容不合法。
+        public IReadOnlyList<UnreadablePackage> Unreadable => unreadable;
         public IReadOnlyList<DiscoveredMod> Discover()
         {
-            Stopwatch total = Stopwatch.StartNew();
             var mods = new List<DiscoveredMod>();
             errors.Clear();
             warnings.Clear();
-            sourceSelectionDecisions.Clear();
+            unreadable.Clear();
             OfficialModEnablementIndex official = OfficialModEnablementIndex.Load();
-            OfficialLocalModsRoot = official.LocalModsRoot;
-            OfficialEnablementFilePath = official.EnablementFilePath;
-            OfficialEnablementFileExists = official.FileExists;
-            OfficialEnablementEntryCount = official.EntryCount;
-            ManifestScanElapsedMilliseconds = total.ElapsedMilliseconds;
             if (Directory.Exists(official.LocalModsRoot))
             {
-                Stopwatch officialWatch = Stopwatch.StartNew();
-                OfficialLocalModsRootExists = true;
-                try
-                {
-                    OfficialLocalDirectoryCount = Directory.GetDirectories(official.LocalModsRoot).Length;
-                }
-                catch (Exception ex)
-                {
-                    RecordError(official.LocalModsRoot + ": failed to enumerate official local mods root: " + ex.Message);
-                }
-                AddFromRoot(official.LocalModsRoot, "Local", official, mods);
-                OfficialModsScanElapsedMilliseconds = officialWatch.ElapsedMilliseconds;
+                try { AddFromRoot(official.LocalModsRoot, "Local", official, mods); }
+                catch (IOException ex) { RecordError("无法扫描本地 MODS：" + ex); }
+                catch (UnauthorizedAccessException ex) { RecordError("无法扫描本地 MODS：" + ex); }
             }
-            Stopwatch workshopWatch = Stopwatch.StartNew();
             if (workshopSubscriptions.Available)
             {
                 foreach (NativeWorkshopSubscription subscription in workshopSubscriptions.Subscriptions)
                 {
                     if (string.IsNullOrWhiteSpace(subscription.InstallPath) || !Directory.Exists(subscription.InstallPath))
                     {
-                        RecordWarning("Workshop " + subscription.WorkshopId + " 的原生订阅目录不可用：" + subscription.InstallPath);
+                        AddScanWarning("创意工坊条目 " + subscription.WorkshopId + " 的安装目录不可用。");
                         continue;
                     }
                     AddSingleDirectory(subscription.InstallPath, "Workshop", subscription.WorkshopId, official, mods);
                 }
             }
             else
-                RecordWarning("无法取得原生订阅快照，本次不加载创意工坊 Mod：" + workshopSubscriptions.Failure);
-            WorkshopScanElapsedMilliseconds = workshopWatch.ElapsedMilliseconds;
+                AddScanWarning("无法取得原生订阅快照，本次不加载创意工坊 Mod：" + workshopSubscriptions.Failure);
             IReadOnlyList<DiscoveredMod> result = PreferSourceManagedDuplicates(mods);
-            SourceSelectionSummary = "nativeSubscriptions=" + workshopSubscriptions.Available +
-                "/" + workshopSubscriptions.Count +
-                "; playerReproduction=" + authorSourceState.PlayerReproductionActive +
-                "; overrides=" + authorSourceState.Selections.Count +
-                "; selected=" + result.Count;
-            ContentQueryElapsedMilliseconds = total.ElapsedMilliseconds;
             return result;
         }
 
@@ -171,13 +130,11 @@ namespace DTMAPI.Core.Manifesting
             try
             {
                 ManifestModel manifest = reader.Read(manifestPath);
-                if (!string.IsNullOrEmpty(manifest.InfoReadWarning)) RecordWarning(manifest.UniqueID + ": " + manifest.InfoReadWarning);
+                if (!string.IsNullOrEmpty(manifest.InfoReadWarning)) AddScanWarning(manifest.UniqueID + ": " + manifest.InfoReadWarning);
                 if (manifest.UpdateKeyModels.Any(key => !string.IsNullOrWhiteSpace(key)))
                 {
-                    RecordWarning(
-                        "Manifest " + manifest.UniqueID +
-                        " declares UpdateKeys, but DTMAPI currently treats them as inactive schema-only metadata; " +
-                        "no update service, network request, or compatibility decision is performed from these values.");
+                    AddScanWarning(
+                        manifest.UniqueID + " 声明了 UpdateKeys，当前版本不会据此检查更新。");
                 }
                 bool enabled;
                 string reason;
@@ -207,12 +164,12 @@ namespace DTMAPI.Core.Manifesting
                     if (!workshopId.HasValue)
                     {
                         enabled = false;
-                        reason = "此 Workshop 目录名不是有效的当前订阅 ID；数值目录之外的路径不构成来源授权。";
+                        reason = "工坊目录名不是有效的订阅编号。";
                     }
                     else if (!workshopSubscriptions.Available)
                     {
                         enabled = false;
-                        reason = "无法取得 ModManager.GetSubscribedMods 的当前订阅快照；原始 Workshop 目录不构成来源授权。";
+                        reason = "无法读取当前的创意工坊订阅列表。";
                     }
                     else
                     {
@@ -223,30 +180,30 @@ namespace DTMAPI.Core.Manifesting
                         if (!subscriptionKnown)
                         {
                             enabled = false;
-                            reason = "此 Workshop 目录不在 ModManager.GetSubscribedMods 的当前订阅快照中。";
+                            reason = "你没有订阅这个创意工坊项目。";
                         }
                         else if (string.IsNullOrWhiteSpace(subscription.InstallPath))
                         {
                             enabled = false;
-                            reason = "此 Workshop 订阅项没有可由 ModManager 证明的已安装根目录；数值目录本身不构成来源授权。";
-                            RecordWarning("Workshop " + workshopId.Value + " is subscribed but ModManager did not provide an installed root; enumerated raw directory is not verified: " + dir + ".");
+                            reason = "游戏找不到这个订阅项目的安装目录。";
+                            AddScanWarning("创意工坊条目 " + workshopId.Value + " 缺少安装目录。");
                         }
                         else if (!subscriptionVerified)
                         {
                             enabled = false;
-                            reason = "此 Workshop 目录与 ModManager 的当前已安装根目录不一致。";
-                            RecordWarning("Workshop " + workshopId.Value + " native install path differs from enumerated directory; native=" + subscription.InstallPath + "; enumerated=" + dir + ".");
+                            reason = "这个目录和游戏记录的安装位置不同。";
+                            AddScanWarning("创意工坊条目 " + workshopId.Value + " 的安装目录与扫描位置不符。");
                         }
                         else if (!subscription.NativeEnabled.HasValue)
                         {
                             if (string.IsNullOrWhiteSpace(workshopSubscriptions.Failure))
                             {
                                 enabled = false;
-                                reason = "此 Workshop 订阅项未出现在 ModManager.GetAllValidModInfos 的当前原生快照中。";
+                                reason = "游戏的 Mod 列表里没有这个订阅项目。";
                             }
                             else
                             {
-                                RecordWarning("Workshop " + workshopId.Value + " subscription and installed root were verified, but optional native enablement enrichment failed; official enablement state remains authoritative for this scan. failure=" + workshopSubscriptions.Failure);
+                                AddScanWarning("创意工坊条目 " + workshopId.Value + " 的额外启用信息不可用：" + workshopSubscriptions.Failure);
                             }
                         }
                         else
@@ -258,7 +215,7 @@ namespace DTMAPI.Core.Manifesting
                                 ? officialId
                                 : subscription.NativeOfficialId;
                             if (!subscription.NativeEnabled.Value)
-                                reason = "此 Workshop Mod 已在 ModManager 的当前原生状态中禁用。";
+                                reason = "这个工坊 Mod 已在游戏中禁用。";
                             else
                                 reason = string.Empty;
                         }
@@ -266,11 +223,12 @@ namespace DTMAPI.Core.Manifesting
                 }
                 // Source selection and enablement precede payload/native inspection.
                 ManagedModClassification classification = ManagedModClassifier.ClassifyDeclaredIdentity(manifest);
-                mods.Add(new DiscoveredMod(manifest, dir, manifestPath, source, workshopId, enabled, false, officialId, true, reason, subscriptionVerified, classification: classification, officialPriority: officialPriority));
+                mods.Add(new DiscoveredMod(manifest, dir, manifestPath, source, workshopId, enabled, officialId, reason, subscriptionVerified, classification: classification, officialPriority: officialPriority));
             }
             catch (Exception ex)
             {
-                RecordError($"{manifestPath}: {ex.Message}");
+                RecordError($"{(workshopId.HasValue ? "创意工坊 " + workshopId : Path.GetFileName(dir))}/{Path.GetFileName(manifestPath)}：{ex}");
+                unreadable.Add(new UnreadablePackage(dir, source, ex.Message));
             }
         }
 
@@ -292,141 +250,57 @@ namespace DTMAPI.Core.Manifesting
                     continue;
                 }
 
-                AuthorSourceMode mode = authorSourceState.GetMode(id);
-                DiscoveredMod[] candidates = group.ToArray();
-                DiscoveredMod[] ordered = OrderCandidatesForMode(id, mode, candidates).ToArray();
-                if (ordered.Length == 0)
+                var candidates = group.Where(IsOfficialPlayerCandidate).ToArray();
+                if (candidates.Length == 0) continue;
+                var enabled = candidates.Where(mod => mod.OfficialEnabled).ToArray();
+                DiscoveredMod selected;
+                // 都没启用时也留一份，设置页的 Mod 列表才看得到这个 Mod。
+                if (enabled.Length <= 1)
+                    selected = enabled.FirstOrDefault() ?? candidates.OrderBy(mod => mod.OfficialId, StringComparer.Ordinal)
+                        .ThenBy(mod => mod.RootPath, StringComparer.Ordinal).First();
+                else
                 {
-                    sourceSelectionDecisions.Add(new AuthorSourceSelectionDecision(id, mode, "blocked/no-authorized-source", null, candidates));
-                    continue;
+                    int priority = enabled.Max(mod => mod.OfficialPriority);
+                    var first = enabled.Where(mod => mod.OfficialPriority == priority).ToArray();
+                    bool prioritiesKnown = enabled.All(mod => mod.OfficialPriority >= 0);
+                    bool hasOrder = prioritiesKnown && first.Length == 1;
+                    selected = (prioritiesKnown ? first : enabled).OrderBy(mod => mod.OfficialId, StringComparer.Ordinal)
+                        .ThenBy(mod => mod.RootPath, StringComparer.Ordinal).First();
+                    AddScanWarning(hasOrder
+                        ? $"Mod {id} 有多份已启用的副本，按官方加载顺序使用 {selected.OfficialId}。"
+                        : $"Mod {id} 有多份已启用的副本，无法确定官方加载顺序，使用 {selected.OfficialId}。");
                 }
-                string outcome = "mode=" + mode +
-                    "; selected=" + DescribeDuplicateCandidate(ordered[0]) +
-                    "; nativeSnapshot=" + workshopSubscriptions.Available;
-                DiscoveredMod selected = ordered[0].WithSelectionReason(outcome);
                 if (selected.OfficialEnabled)
                 {
                     try
                     {
-                        selected = selected.WithSelectionReason(outcome, classifier.Classify(
+                        selected = selected.WithClassification(classifier.Classify(
                             selected.Manifest, selected.Source, selected.NativeSubscriptionVerified));
                     }
                     catch (Exception ex)
                     {
-                        RecordError($"{selected.ManifestPath}: {ex.Message}");
+                        RecordError($"{selected.OfficialId}/{Path.GetFileName(selected.ManifestPath)}：{ex}");
+                        unreadable.Add(new UnreadablePackage(selected.RootPath, selected.Source, ex.Message));
                         // Invalid selected sources never silently fall back to an ignored candidate.
-                        sourceSelectionDecisions.Add(new AuthorSourceSelectionDecision(id, mode, "blocked/package-invalid", null, candidates));
                         continue;
                     }
                 }
                 byId[id] = selected;
-                sourceSelectionDecisions.Add(new AuthorSourceSelectionDecision(id, mode, outcome, selected, candidates));
 
-                if (candidates.Length <= 1)
-                    continue;
-
-                string ignored = string.Join("; ", candidates
-                    .Where(candidate => !PathsEqual(candidate.RootPath, ordered[0].RootPath))
-                    .Select(DescribeDuplicateCandidate)
-                    .ToArray());
-                RecordWarning(
-                    "Duplicate UniqueID " + id +
-                    " discovered; using " + DescribeDuplicateCandidate(selected) +
-                    "; mode=" + mode +
-                    "; ignored " + ignored + ".");
             }
 
             unnamed.AddRange(byId.Values.OrderBy(m => m.Manifest.UniqueID, StringComparer.OrdinalIgnoreCase));
             return unnamed;
         }
 
-        private static string DescribeDuplicateCandidate(DiscoveredMod mod)
-        {
-            return mod.Source + " enabled=" + (mod.OfficialEnabled ? "true" : "false") +
-                " priority=" + mod.OfficialPriority + " root=" + mod.RootPath;
-        }
-
-        private IEnumerable<DiscoveredMod> OrderCandidatesForMode(string uniqueId, AuthorSourceMode mode, DiscoveredMod[] candidates)
-        {
-            if (mode == AuthorSourceMode.LocalDevelopment)
-            {
-                RecordWarning(
-                    "Legacy Local Development selection is recovery-only for " + uniqueId +
-                    "; player Runtime uses official Local/Workshop enablement and load order.");
-                return OrderPlayerWorkshopCandidates(uniqueId, candidates);
-            }
-
-            if (mode == AuthorSourceMode.WorkshopValidation)
-            {
-                if (!workshopSubscriptions.Available)
-                {
-                    RecordWarning("Workshop Validation blocked for " + uniqueId + ": native subscription snapshot unavailable: " + workshopSubscriptions.Failure + ".");
-                    return Array.Empty<DiscoveredMod>();
-                }
-
-                DiscoveredMod[] matches = candidates
-                    .Where(candidate => candidate.Source.Equals("Workshop", StringComparison.OrdinalIgnoreCase) &&
-                        candidate.NativeSubscriptionVerified &&
-                        candidate.OfficialEnabled)
-                    .OrderByDescending(candidate => candidate.OfficialPriority)
-                    .ThenBy(candidate => candidate.RootPath, StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
-                if (matches.Length == 0)
-                {
-                    RecordWarning("Workshop Validation blocked for " + uniqueId + ": no native-subscribed installed source.");
-                    return Array.Empty<DiscoveredMod>();
-                }
-
-                return matches.Concat(candidates.Where(candidate => !matches.Contains(candidate)).OrderBy(candidate => candidate.RootPath, StringComparer.OrdinalIgnoreCase));
-            }
-
-            return OrderPlayerWorkshopCandidates(uniqueId, candidates);
-        }
-
-        private IEnumerable<DiscoveredMod> OrderPlayerWorkshopCandidates(string uniqueId, DiscoveredMod[] candidates)
-        {
-            DiscoveredMod[] authorized = candidates
-                .Where(IsOfficialPlayerCandidate)
-                .ToArray();
-            DiscoveredMod[] enabled = authorized
-                .Where(candidate => candidate.OfficialEnabled)
-                .ToArray();
-            if (enabled.Length == 0)
-                return authorized.Length == 1 ? authorized : Array.Empty<DiscoveredMod>();
-            if (enabled.Length == 1)
-                return enabled;
-
-            if (enabled.Any(candidate => candidate.OfficialPriority < 0))
-            {
-                RecordWarning(
-                    "Duplicate UniqueID " + uniqueId +
-                    " has multiple enabled official candidates but their complete ModManager priority/load order is unavailable; " +
-                    "blocked. Please enable only one copy in the official Mod page.");
-                return Array.Empty<DiscoveredMod>();
-            }
-
-            int highestPriority = enabled.Max(candidate => candidate.OfficialPriority);
-            DiscoveredMod[] winners = enabled
-                .Where(candidate => candidate.OfficialPriority == highestPriority)
-                .ToArray();
-            if (winners.Length != 1)
-            {
-                RecordWarning(
-                    "Duplicate UniqueID " + uniqueId +
-                    " has multiple enabled official candidates at priority " + highestPriority +
-                    "; blocked. Please enable only one copy in the official Mod page.");
-                return Array.Empty<DiscoveredMod>();
-            }
-            return winners;
-        }
-
         private bool IsOfficialPlayerCandidate(DiscoveredMod candidate)
         {
             if (candidate.Source.Equals("Workshop", StringComparison.OrdinalIgnoreCase))
                 return candidate.NativeSubscriptionVerified;
-            return candidate.Source.Equals("Local", StringComparison.OrdinalIgnoreCase) &&
-                candidate.OfficialEnablementManaged;
+            return candidate.Source.Equals("Local", StringComparison.OrdinalIgnoreCase);
         }
+
+
 
         private static bool PathsEqual(string left, string right)
         {
@@ -444,7 +318,7 @@ namespace DTMAPI.Core.Manifesting
 
         private void RecordError(string value) => errors.Add(value);
 
-        private void RecordWarning(string value) => warnings.Add(value);
+        private void AddScanWarning(string value) => warnings.Add(value);
     }
 
     internal sealed class OfficialModEnablementIndex
@@ -496,7 +370,7 @@ namespace DTMAPI.Core.Manifesting
 
         public bool TryGetState(string officialId, out OfficialModInfoState state) => stateByOfficialId.TryGetValue(officialId, out state);
 
-        private static string GetDolocPersistentRoot()
+        internal static string GetDolocPersistentRoot()
         {
             string configured = Environment.GetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT") ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(configured))

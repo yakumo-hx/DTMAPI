@@ -22,18 +22,17 @@ namespace DTMAPI.UnitTests
                 }
                 var host = new FakeHost(game); runtime = new DtmApiRuntime(host);
                 runtime.RegisterRuntimeModule("DTMAPI.Audio"); runtime.RegisterRuntimeModule("DTMAPI.Animals");
-                runtime.Start();
+                runtime.Start(string.Empty);
                 foreach (string provider in new[] { "DTMAPI.Audio", "DTMAPI.Animals" })
                 {
                     Assert(runtime.ModRegistry.IsLoaded(provider), "Built-in typed API is available without native backend files: " + provider + " " + string.Join("; ", runtime.Diagnostics.GetErrors().Select(e => e.Details)));
                     Assert(!runtime.LoadedMods.Any(m => m.Manifest.UniqueID == provider), "A Runtime capability does not create a player Mod row.");
                 }
-                Assert(host.Logs.Any(l => l.Contains("NotRequested")), "No accepted contribution creates no playback demand.");
                 Assert(!File.Exists(Path.Combine(files.DirectoryFor("DTMAPI.Modules.Audio"), "DTMAPI.Modules.Audio.dll")), "Cold registration requires neither playback implementation nor decoder.");
-                runtime.NotifyRuntimeShutdown("runtime-modules-test");
+                runtime.NotifyRuntimeShutdown();
                 Assert(!runtime.ModRegistry.IsLoaded("DTMAPI.Audio") && !runtime.ModRegistry.IsLoaded("DTMAPI.Animals"), "Shutdown withdraws both capabilities.");
             }
-            finally { runtime?.NotifyRuntimeShutdown("runtime-modules-test"); RestorePersistentRoot(previous); }
+            finally { runtime?.NotifyRuntimeShutdown(); RestorePersistentRoot(previous); }
         }
     }
 }

@@ -1,5 +1,4 @@
 {
-  "mod.loaded": "DTMAPI Zoom loaded; press + / - to adjust the view.",
   "mod.name": "DTMAPI Zoom",
   "config.section.main": "Zoom",
   "config.maxScale.name": "Maximum view",

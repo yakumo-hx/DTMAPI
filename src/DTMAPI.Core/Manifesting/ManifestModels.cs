@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using DTMAPI.Internal.Authoring;
 using System.Runtime.Serialization;
 using DTMAPI.Abstractions;
 
@@ -56,8 +58,7 @@ namespace DTMAPI.Core.Manifesting
         IReadOnlyList<string> IManifest.UpdateKeys => UpdateKeyModels;
 
         [IgnoreDataMember] internal bool TypeWasDeclared { get; private set; }
-        [IgnoreDataMember] internal DTMAPI.Internal.Authoring.PackageDependencyManifest? DependencyContract { get; set; }
-        [IgnoreDataMember] internal DTMAPI.Internal.Authoring.ContentPackBinding? ContentPackBinding { get; set; }
+        [IgnoreDataMember] internal IReadOnlyList<PackageModDependency> PackageDependencies { get; set; } = Array.Empty<PackageModDependency>();
         [IgnoreDataMember] internal bool NativeContractSelected { get; set; }
         [IgnoreDataMember] internal string DeclaredTypeValue { get; private set; } = string.Empty;
         [IgnoreDataMember] internal bool CodeModKindWasDeclared { get; private set; }
@@ -76,6 +77,7 @@ namespace DTMAPI.Core.Manifesting
             MinimumGameVersion = MinimumGameVersion ?? string.Empty;
             type = string.IsNullOrWhiteSpace(type) ? "CodeMod" : type;
             codeModKind = codeModKind ?? string.Empty;
+            PackageDependencies = Array.Empty<PackageModDependency>();
             DependencyModels = DependencyModels ?? new List<ManifestDependencyModel>();
             UpdateKeyModels = UpdateKeyModels ?? new List<string>();
             foreach (ManifestDependencyModel dependency in DependencyModels)
@@ -137,6 +139,21 @@ namespace DTMAPI.Core.Manifesting
         }
     }
 
+    // 找到了但读不了的包：在哪、从哪来、为什么读不了。
+    internal sealed class UnreadablePackage
+    {
+        public UnreadablePackage(string rootPath, string source, string reason)
+        {
+            RootPath = rootPath;
+            Source = source;
+            Reason = reason;
+        }
+
+        public string RootPath { get; }
+        public string Source { get; }
+        public string Reason { get; }
+    }
+
     public sealed class DiscoveredMod
     {
         public DiscoveredMod(
@@ -146,12 +163,9 @@ namespace DTMAPI.Core.Manifesting
             string source,
             ulong? workshopId,
             bool officialEnabled,
-            bool canDtmApiToggle,
             string officialId,
-            bool officialEnablementManaged,
             string enablementReason,
             bool nativeSubscriptionVerified = false,
-            string selectionReason = "",
             ManagedModClassification? classification = null,
             int officialPriority = -1)
         {
@@ -161,12 +175,9 @@ namespace DTMAPI.Core.Manifesting
             Source = source;
             WorkshopId = workshopId;
             OfficialEnabled = officialEnabled;
-            CanDtmApiToggle = canDtmApiToggle;
-            OfficialId = officialId ?? string.Empty;
-            OfficialEnablementManaged = officialEnablementManaged;
-            EnablementReason = enablementReason ?? string.Empty;
+            OfficialId = officialId;
+            EnablementReason = enablementReason;
             NativeSubscriptionVerified = nativeSubscriptionVerified;
-            SelectionReason = selectionReason ?? string.Empty;
             Classification = classification ?? ManagedModClassifier.ClassifyDeclaredIdentity(manifest);
             OfficialPriority = officialPriority;
         }
@@ -177,16 +188,13 @@ namespace DTMAPI.Core.Manifesting
         public string Source { get; }
         public ulong? WorkshopId { get; }
         public bool OfficialEnabled { get; }
-        public bool CanDtmApiToggle { get; }
         public string OfficialId { get; }
-        public bool OfficialEnablementManaged { get; }
         public string EnablementReason { get; }
         public bool NativeSubscriptionVerified { get; }
-        public string SelectionReason { get; }
         public ManagedModClassification Classification { get; }
         public int OfficialPriority { get; }
 
-        internal DiscoveredMod WithSelectionReason(string selectionReason, ManagedModClassification? classification = null)
+        internal DiscoveredMod WithClassification(ManagedModClassification classification)
         {
             return new DiscoveredMod(
                 Manifest,
@@ -195,13 +203,10 @@ namespace DTMAPI.Core.Manifesting
                 Source,
                 WorkshopId,
                 OfficialEnabled,
-                CanDtmApiToggle,
                 OfficialId,
-                OfficialEnablementManaged,
                 EnablementReason,
                 NativeSubscriptionVerified,
-                selectionReason,
-                classification ?? Classification,
+                classification,
                 OfficialPriority);
         }
     }

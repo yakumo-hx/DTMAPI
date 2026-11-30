@@ -18,7 +18,7 @@ namespace DTMAPI.UnitTests
             {
                 string game = NewTempGameDir();
                 runtime = new DtmApiRuntime(new FakeHost(game));
-                runtime.Start();
+                runtime.Start(string.Empty);
                 var dialogs = new List<DtmConfigDialog>();
                 runtime.ConfigDialogs.Show = session => { dialogs.Add(session.Dialog); return true; };
                 void Pack(string folder, bool restart)
@@ -41,7 +41,7 @@ namespace DTMAPI.UnitTests
                 File.WriteAllText(manifest, File.ReadAllText(manifest).Replace(typeof(AtomicOwnerProbeMod).FullName!, typeof(ThrowingEntryProbeMod).FullName!));
                 runtime.NotifyWorkshopModListChanged();
                 Assert(dialogs.Count == 2 && dialogs[1].Message.Contains("throwing-entry-probe", StringComparison.Ordinal) &&
-                    runtime.CreateDiagnosticsSnapshot().Mods.Single(mod => mod.UniqueID == "Notice.Failed").StatusCode == "code-load-error",
+                    runtime.GetModPackages().Single(mod => mod.UniqueID == "Notice.Failed").State == ModPackageState.LoadFailed,
                     "A failed package shows its cause in a dialog and remains visible on the manager.");
                 runtime.ConfigDialogs.Current!.Close();
                 string missing = CreateEnabledFixtureModDirectory(game, "Missing");
@@ -68,7 +68,7 @@ namespace DTMAPI.UnitTests
                     "A pending stop is shown again after the previous change disappeared.");
                 runtime.ConfigDialogs.Current!.Close();
             }
-            finally { runtime?.NotifyRuntimeShutdown("restart notice test"); RestorePersistentRoot(previous); }
+            finally { runtime?.NotifyRuntimeShutdown(); RestorePersistentRoot(previous); }
         }
 
         private static void OfficialPageLoadsNewPackagesAndSettlesAgainstRunningInstances()
@@ -95,35 +95,35 @@ namespace DTMAPI.UnitTests
                 };
                 var menu = new ConfigMenuRegistry();
                 runtime = new DtmApiRuntime(new FakeHost(game), menu);
-                runtime.Start();
+                runtime.Start(string.Empty);
                 int observerLaunches = 0;
-                runtime.Events.CreateProxy("Observer").GameLoop.GameLaunched += (_, _) => observerLaunches++;
+                runtime.Events.CreateOwnerBoundProxy("Observer", () => { }).GameLoop.GameLaunched += (_, _) => observerLaunches++;
                 Assert(!runtime.ModRegistry.IsLoaded("Page.Consumer"), "Missing dependency leaves the consumer uninitialized.");
                 foreach (string path in new[] { provider, early, follower, bad }) SetFixtureModEnabled(path, true);
                 runtime.NotifyWorkshopModListChanged();
                 Assert(entries.SequenceEqual(new[] { "Page.Failed", "Page.Provider", "Page.Consumer" }), "One failed Entry must not block a ready provider and its previously blocked consumer.");
                 Assert(launched.SequenceEqual(new[] { "Page.Provider", "Page.Consumer" }) && observerLaunches == 0, "Only successfully loaded new owners receive GameLaunched once.");
                 Assert(((IConfigMenuRuntime)menu).GetPage("Page.Consumer")?.IsLocked == false, "Late-loaded configuration becomes editable.");
-                var statuses = runtime.CreateDiagnosticsSnapshot().Mods;
-                Assert(statuses.Single(mod => mod.UniqueID == "Page.Failed").Status == "error" &&
+                var statuses = runtime.GetModPackages();
+                Assert(statuses.Single(mod => mod.UniqueID == "Page.Failed").State == ModPackageState.LoadFailed &&
                     statuses.Single(mod => mod.UniqueID == "Page.Failed").Reason.Contains("package initialization failed", StringComparison.Ordinal), "Entry failure reports its actual cause.");
-                Assert(statuses.Where(mod => mod.UniqueID == "Page.StartupOnly" || mod.UniqueID == "Page.Follower").All(mod => !mod.Loaded && mod.StatusCode == "restart-required"), "Author restart requirements propagate through required dependencies.");
-                Assert(statuses.Single(mod => mod.UniqueID == "Page.Consumer").StatusCode == "loaded", "An earlier missing dependency error must not hide the now-running consumer.");
+                Assert(statuses.Where(mod => mod.UniqueID == "Page.StartupOnly" || mod.UniqueID == "Page.Follower").All(mod => !mod.Loaded && mod.State == ModPackageState.PendingActivation), "Author restart requirements propagate through required dependencies.");
+                Assert(statuses.Single(mod => mod.UniqueID == "Page.Consumer").State == ModPackageState.Running, "An earlier missing dependency error must not hide the now-running consumer.");
                 DtmMod? instance = runtime.GetOwnerInstance("Page.Consumer");
                 SetFixtureModEnabled(consumer, false);
                 runtime.NotifyWorkshopModListChanged();
-                Assert(runtime.CreateDiagnosticsSnapshot().Mods.Single(mod => mod.UniqueID == "Page.Consumer").StatusCode == "restart-required" &&
+                Assert(runtime.GetModPackages().Single(mod => mod.UniqueID == "Page.Consumer").State == ModPackageState.PendingDisable &&
                     ReferenceEquals(instance, runtime.GetOwnerInstance("Page.Consumer")), "Unchecking retains the current instance until restart.");
                 SetFixtureModEnabled(consumer, true);
                 runtime.NotifyWorkshopModListChanged();
-                Assert(runtime.CreateDiagnosticsSnapshot().Mods.Single(mod => mod.UniqueID == "Page.Consumer").StatusCode == "loaded" &&
+                Assert(runtime.GetModPackages().Single(mod => mod.UniqueID == "Page.Consumer").State == ModPackageState.Running &&
                     ReferenceEquals(instance, runtime.GetOwnerInstance("Page.Consumer")), "Checking the original source again cancels the stop request.");
                 Assert(entries.Count == 3 && launched.Count == 2, "Repeated submissions neither repeat Entry nor replay GameLaunched.");
             }
             finally
             {
                 AtomicOwnerProbeMod.EntryObserved = null;
-                runtime?.NotifyRuntimeShutdown("official-page package loading test");
+                runtime?.NotifyRuntimeShutdown();
                 RestorePersistentRoot(previous);
             }
         }
@@ -140,7 +140,7 @@ namespace DTMAPI.UnitTests
                 File.WriteAllText(Path.Combine(first, "manifest.json"), "{\"UniqueID\":\"Page.First\",\"Name\":\"First\",\"Version\":\"1.0.0\",\"Type\":\"ContentPack\"}");
                 File.WriteAllText(Path.Combine(first, "first.txt"), "first");
                 using var files = new RuntimeComponentFiles(game);
-                foreach (string component in new[] { "DTMAPI.RuntimeModules", "DTMAPI.AudioContent", "DTMAPI.AnimalContent", "DTMAPI.MonsterContent" })
+                foreach (string component in new[] { "DTMAPI.RuntimeModules", "DTMAPI.AudioContent", "DTMAPI.AnimalContent" })
                 {
                     Directory.CreateDirectory(files.DirectoryFor(component));
                     File.Copy(Path.Combine(FindRepositoryRoot(), "src", component, "bin", "Release", "netstandard2.0", component + ".dll"),
@@ -148,7 +148,7 @@ namespace DTMAPI.UnitTests
                 }
                 runtime = new DtmApiRuntime(new FakeHost(game));
                 runtime.RegisterRuntimeModule("DTMAPI.Audio");
-                runtime.Start();
+                runtime.Start(string.Empty);
                 IManifest original = runtime.ModRegistry.Get("Page.First")!;
                 int? originalOrder = runtime.ResolveOfficialOwnerOrder(original);
                 Assert(runtime.Content.FindAssets("txt").Count == 1, "The initial resource list includes the running pack.");
@@ -157,26 +157,24 @@ namespace DTMAPI.UnitTests
                 File.WriteAllText(Path.Combine(added, "manifest.json"), "{\"UniqueID\":\"Page.Added\",\"Name\":\"Added\",\"Version\":\"1.0.0\",\"Type\":\"ContentPack\"}");
                 File.WriteAllText(Path.Combine(added, "added.txt"), "added");
                 Directory.CreateDirectory(Path.Combine(added, "PackData"));
-                File.WriteAllText(Path.Combine(added, "PackData", "content.json"), "{\"schemaVersion\":1}");
+                File.WriteAllText(Path.Combine(added, "PackData", "content.json"), "{\"schemaVersion\":1,\"monsters\":{\"obsolete\":true},\"animals\":{\"definitions\":[]}}");
                 runtime.NotifyWorkshopModListChanged();
+                Assert(!runtime.Diagnostics.GetErrors().Any(error => error.Owner == "Page.Added"), "A retired monsters section does not prevent a mixed pack from loading.");
                 IManifest newcomer = runtime.ModRegistry.Get("Page.Added")!;
                 Assert(runtime.ResolveOfficialOwnerOrder(original) == originalOrder && runtime.ResolveOfficialOwnerOrder(newcomer) > originalOrder,
                     "The new pack appends order without changing a running pack's position.");
-                Assert(runtime.Content.FindAssets("txt").Count == 2 && runtime.Content.TryReadTextAsset("added.txt", out string text) && text == "added",
+                Assert(runtime.Content.FindAssets("txt").Count == 2 && runtime.Content.FindAssets("txt").Any(asset => asset.RelativePath == "added.txt"),
                     "Closing the official page refreshes package resource owners.");
-                var dependencies = (OwnerDependencyStore)typeof(DtmApiRuntime).GetField("ownerDependencies", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(runtime)!;
-                Assert(dependencies.CountContributions("Page.Added") == 1, "PackData creates one live content contribution. " + string.Join(" | ", runtime.Diagnostics.GetErrors().Select(error => error.Details)));
                 runtime.NotifyWorkshopModListChanged();
-                Assert(dependencies.CountContributions("Page.Added") == 1, "Unchanged page submissions do not activate PackData again.");
                 Assert(runtime.LoadedMods.Count == 2 && ReferenceEquals(newcomer, runtime.ModRegistry.Get("Page.Added")), "The package is not activated twice.");
                 WriteOfficialModInfos(Environment.GetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT")!,
                     new OfficialModInfoTestEntry("Local.First", true, "Local", 10),
                     new OfficialModInfoTestEntry("Local.Added", true, "Local", 20));
                 runtime.NotifyWorkshopModListChanged();
-                Assert(runtime.CreateDiagnosticsSnapshot().Mods.All(mod => mod.StatusCode == "loaded"),
+                Assert(runtime.GetModPackages().All(mod => mod.State == ModPackageState.Running),
                     "Native priority renumbering does not create a source or version replacement.");
             }
-            finally { runtime?.NotifyRuntimeShutdown("late content test"); RestorePersistentRoot(previous); }
+            finally { runtime?.NotifyRuntimeShutdown(); RestorePersistentRoot(previous); }
         }
     }
 }

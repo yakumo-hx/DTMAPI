@@ -1,9 +1,4 @@
 {
-  "mod.name": "DTMAPI 更多存档",
-  "mod.loaded": "DTMAPI 更多存档 ProductNative 运行时已加载。",
-  "config.section.slots": "存档槽位",
-  "config.verbose.name": "详细日志",
-  "config.verbose.tooltip": "记录低频的原生存档数量生命周期诊断。",
   "archive.unavailable": "存档无法读取",
   "archive.empty": "此槽位为空。",
   "target.changed": "所选存档已变化，请重新选择。",

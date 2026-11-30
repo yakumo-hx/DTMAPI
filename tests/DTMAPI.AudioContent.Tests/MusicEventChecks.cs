@@ -20,9 +20,9 @@ internal static class MusicEventChecks
         throws(() => AudioValidation.CopyAndValidate(parsed), "An event cannot both map added music and request native replacement fallback.");
         throws(() => AudioContentReader.Parse("""{"resources":[],"events":[],"tracks":[]}"""), "Retired Tracks metadata is no longer accepted by the audio codec.");
 
-        var requests = new MusicRequests(trace.Add); var waiting = new WaitingMusic(requests, trace.Add);
+        var requests = new MusicRequests(); var waiting = new WaitingMusic(requests);
         var manager = new State(); var binding = new NativeMusicCancellation(typeof(State));
-        var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), trace.Add);
+        var driver = new Fake(); using var engine = AudioTestEngine.Create(driver, trace.Add);
         var musicInput = Definition("P");
         var source = new Source(wav());
         using var lease = engine.Register("Player", 1, musicInput, _ => source, () => { });
@@ -51,7 +51,7 @@ internal static class MusicEventChecks
         check(!waiting.IsWaiting(manager) && driver.Callbacks.Count == 0 && attempts == 1, "Switch/stop revokes the pending request; later readiness cannot post it.");
         // Exercise deferred readiness with the same already-Popped logical track.
         bool ready = false;
-        waiting.Post(manager, "Player", "P", _ => ended++, (receipt, invalidate) => ready ? start(receipt, invalidate) : new MusicStart(null, false, "Preparing"),
+        waiting.Post(manager, "Player", "P", _ => ended++, (receipt, invalidate) => ready ? start(receipt, invalidate) : new MusicStart(null, false),
             () => binding.Resume(manager, "P"), () => binding.Release(manager, "P"));
         waiting.Pump(); ready = true; waiting.Pump();
         check(!waiting.IsWaiting(manager) && manager.Playing && manager.currentBgmEventName == "P" && driver.Callbacks.Count == 1 && ended == 0,
@@ -59,7 +59,7 @@ internal static class MusicEventChecks
         uint id = driver.Callbacks.Keys.Single(); driver.End(id); requests.Pump();
         check(ended == 1, "Only the matching real End completes a resumed added-track request.");
         manager.Clear(); int failures = 0;
-        waiting.Post(manager, "Player", "P", _ => ended++, (_, _) => { failures++; return new MusicStart(null, true, "MediaFailed"); },
+        waiting.Post(manager, "Player", "P", _ => ended++, (_, _) => { failures++; return new MusicStart(null, true); },
             () => binding.Resume(manager, "P"), () => binding.Release(manager, "P"));
         for (int i = 0; i < 50; i++) waiting.Pump();
         check(failures == 1 && waiting.IsWaiting(manager) && !manager.Playing && ended == 1, "A failed added track stays truthful and cannot cause a fast Post/Pop loop or forged completion.");

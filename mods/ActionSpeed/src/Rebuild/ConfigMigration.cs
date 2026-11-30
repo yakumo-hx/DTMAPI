@@ -18,7 +18,7 @@ internal static class ConfigMigration
         if (migrated)
         {
             helper.WriteConfig(config);
-            helper.Monitor.Log("ActionSpeed configuration migrated: individual switches, multipliers and resolved auto-fill intervals preserved; settings use DTMAPI Mod Config Menu.");
+            helper.Monitor.Log("动作加速已迁移旧配置，保留各项开关、倍率和自动装水间隔。");
         }
         return config;
     }

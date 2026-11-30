@@ -1,0 +1,33 @@
+{
+  "name": "模组页面优化",
+  "author": "Yuuka",
+  "version": "1.0.9",
+  "description": "需要 DTMAPI 0.7.5。\n\n把标题页「模组」里一页五行的列表换成图标网格，Mod 多的时候更好找。在标题页打开「模组」就能用，不用读档。\n- 格子：点击格子查看详情。左上角的灯亮着表示已启用，点灯可切换。右上角的 Steam 图标表示工坊订阅。\n- 搜索：一个框同时找名称、作者、Mod ID 和工坊 ID，拼写相近的也能找到，比如输入 DTMPI 能找到 DTMAPI。\n- 筛选：按来源（本地或创意工坊）和创意工坊标签筛选，可以和搜索一起用。\n- 排序：名称 A–Z、名称 Z–A 或原版优先级，默认是原版优先级。\n- 格子大小：每页 4 × 4、5 × 5 或 6 × 6，在页面上或 Mod 配置里都能改，选择会保存。\n- 翻页：按住翻页键连续翻；点底部的页码，输入数字再按回车，直接跳到那一页。\n- 键盘和手柄：选中格子后，手柄按 X（PlayStation 按 □）可直接切换启用状态。按确认进入右栏的启用按钮，再按确认切换启用状态。按左或返回回到选中的格子。最右一列按右也能进右栏，最上一行按上进入搜索和筛选。\n\n启用、停用和调整加载顺序都跟原版一样，关页面时照常保存、提示重启。排序选原版优先级、没有搜索和筛选时，右边的上移、下移可以调整加载顺序。停用这个 Mod 并重启游戏后，「模组」页面恢复原版的样子。",
+  "tags": [
+    "Mod",
+    "Utility"
+  ],
+  "localized_name": {
+    "english": "Mod Page Enhancer",
+    "schinese": "模组页面优化",
+    "tchinese": "模組頁面優化",
+    "japanese": "Mod画面の改善",
+    "koreana": "모드 페이지 개선",
+    "brazilian": "Melhorias na página de mods",
+    "french": "Page des mods améliorée",
+    "german": "Verbesserte Mod-Seite",
+    "russian": "Улучшенная страница модов"
+  },
+  "localized_description": {
+    "english": "Requires DTMAPI 0.7.5.\n\nReplaces the five-row list on the title screen's Mods page with an icon grid, so mods are easier to find when you have many. Open Mods on the title screen; no save needed.\n- Tiles: click a tile to view its details. Click the light in the top-left corner to toggle the mod. The light is on when the mod is enabled. A Steam icon in the top-right corner marks a Workshop subscription.\n- Search: one box matches name, author, mod ID and Workshop ID. Close spellings match too, e.g. DTMPI finds DTMAPI.\n- Filter: by source (local or Workshop) and by Workshop tag, together with search if you like.\n- Sort: Name A–Z, Name Z–A or Load priority (the default).\n- Grid size: 4 × 4, 5 × 5 or 6 × 6 per page. Change it on the page or in Mod config; your choice is saved.\n- Pages: hold the page keys to flip through pages. Click the page number at the bottom, type a number and press Enter to jump to that page.\n- Keyboard and controller: with a tile selected, press X on an Xbox controller or Square on PlayStation to toggle the mod. Press Confirm on a tile to focus Enable or Disable, then Confirm again to toggle the mod. Press Left or Back to return to the selected tile. Right from the last column also opens the details controls. Up from the top row takes you to search and filters.\n\nEnabling, disabling and load order work as in the base game; closing the page saves and asks for a restart as usual. With Load priority selected and no search or filters, Move Up and Move Down on the right change the load order. Disable this mod and restart the game to get the original Mods page back.",
+    "schinese": "需要 DTMAPI 0.7.5。\n\n把标题页「模组」里一页五行的列表换成图标网格，Mod 多的时候更好找。在标题页打开「模组」就能用，不用读档。\n- 格子：点击格子查看详情。左上角的灯亮着表示已启用，点灯可切换。右上角的 Steam 图标表示工坊订阅。\n- 搜索：一个框同时找名称、作者、Mod ID 和工坊 ID，拼写相近的也能找到，比如输入 DTMPI 能找到 DTMAPI。\n- 筛选：按来源（本地或创意工坊）和创意工坊标签筛选，可以和搜索一起用。\n- 排序：名称 A–Z、名称 Z–A 或原版优先级，默认是原版优先级。\n- 格子大小：每页 4 × 4、5 × 5 或 6 × 6，在页面上或 Mod 配置里都能改，选择会保存。\n- 翻页：按住翻页键连续翻；点底部的页码，输入数字再按回车，直接跳到那一页。\n- 键盘和手柄：选中格子后，手柄按 X（PlayStation 按 □）可直接切换启用状态。按确认进入右栏的启用按钮，再按确认切换启用状态。按左或返回回到选中的格子。最右一列按右也能进右栏，最上一行按上进入搜索和筛选。\n\n启用、停用和调整加载顺序都跟原版一样，关页面时照常保存、提示重启。排序选原版优先级、没有搜索和筛选时，右边的上移、下移可以调整加载顺序。停用这个 Mod 并重启游戏后，「模组」页面恢复原版的样子。",
+    "tchinese": "需要 DTMAPI 0.7.5。\n\n把標題畫面「模組」裡一頁五行的列表換成圖示網格，Mod 多的時候更好找。在標題畫面打開「模組」就能使用，不用讀檔。\n- 格子：點選格子查看詳情。左上角的燈亮著表示已啟用，點燈可切換。右上角的 Steam 圖示表示工作坊訂閱。\n- 搜尋：一個框同時找名稱、作者、Mod ID 和工作坊 ID，拼寫相近的也能找到，例如輸入 DTMPI 能找到 DTMAPI。\n- 篩選：依來源（本機或工作坊）和工作坊標籤篩選，可以和搜尋一起使用。\n- 排序：名稱 A–Z、名稱 Z–A 或原版優先順序，預設是原版優先順序。\n- 格子大小：每頁 4 × 4、5 × 5 或 6 × 6，在頁面上或 Mod 設定中都能調整，選擇會保存。\n- 翻頁：按住翻頁鍵連續翻；點底部的頁碼，輸入數字再按 Enter，直接跳到那一頁。\n- 鍵盤和手把：選取格子後，手把按 X（PlayStation 按 □）可直接啟用或停用模組。按確認進入右欄的啟用按鈕，再按確認切換啟用狀態。按左或返回可回到選取的格子。最右一欄按右也能進入右欄，最上一列按上進入搜尋和篩選。\n\n啟用、停用和調整載入順序都和原版一樣，關閉頁面時照常保存、提示重新啟動。排序選原版優先順序、沒有搜尋和篩選時，右邊的上移、下移可以調整載入順序。停用這個 Mod 並重新啟動遊戲後，「模組」頁面恢復原版的樣子。",
+    "japanese": "Modをアイコンで一覧表示し、名前・作者・IDで検索できます。絞り込みとマスの大きさの変更にも対応します。",
+    "koreana": "모드를 아이콘으로 보고 이름, 제작자 또는 ID로 검색하세요. 목록 필터와 격자 크기를 바꿀 수 있습니다.",
+    "brazilian": "Veja os mods em uma grade de ícones, pesquise por nome, autor ou ID e ajuste os filtros e o tamanho da grade.",
+    "french": "Parcourez les mods sous forme de grille, recherchez un nom, un auteur ou un ID et ajustez les filtres et la taille des cases.",
+    "german": "Mods als Symbole durchsuchen, nach Name, Autor oder ID suchen und Filter sowie Rastergröße anpassen.",
+    "russian": "Просматривайте моды в сетке, ищите по имени, автору или ID, выбирайте фильтры и размер значков."
+  },
+  "MinimumDTMApiVersion": "0.7.5"
+}

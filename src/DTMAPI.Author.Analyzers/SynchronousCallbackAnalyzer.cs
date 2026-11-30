@@ -12,7 +12,7 @@ public sealed class SynchronousCallbackAnalyzer : DiagnosticAnalyzer
 {
     private static readonly DiagnosticDescriptor Rule = new DiagnosticDescriptor(
         "SDK203", "Platform callbacks must complete synchronously",
-        "This platform callback is synchronous. An async-void delegate escapes completion, exception and scope tracking. Complete background work separately, then Post a synchronous result callback.",
+        "This platform callback is synchronous. An async-void delegate escapes completion, exception and scope tracking. Read completed background work during a main-thread update.",
         "DTMAPI", DiagnosticSeverity.Warning, isEnabledByDefault: true,
         customTags: new[] { WellKnownDiagnosticTags.NotConfigurable });
 
@@ -24,7 +24,7 @@ public sealed class SynchronousCallbackAnalyzer : DiagnosticAnalyzer
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
         context.RegisterCompilationStartAction(start =>
         {
-            var contracts = new[] { "IDtmScheduler", "IDtmRuntimeContext", "IDtmCommands", "IDtmTranslations" }
+            var contracts = new[] { "IDtmRuntimeContext", "IDtmCommands" }
                 .Select(name => start.Compilation.GetTypeByMetadataName("DTMAPI.Abstractions." + name))
                 .Where(type => type?.ContainingAssembly.Name == "DTMAPI.Abstractions").ToArray();
             start.RegisterOperationAction(operation =>

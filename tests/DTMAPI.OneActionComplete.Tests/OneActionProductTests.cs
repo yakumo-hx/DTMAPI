@@ -11,8 +11,8 @@ namespace DTMAPI.UnitTests
     {
         internal static void RunAll()
         {
-            var runtime = new OneActionNativeRuntime(NullMonitor.Instance);
-            var engine = runtime.Engine;
+            var engine = new OneActionEngine(NullMonitor.Instance);
+            OneActionCallbacks.Engine = engine;
             var config = new OneActionConfig();
             Check(typeof(OneActionConfig).GetProperties().Length == 6 &&
                 typeof(OneActionConfig).GetProperties().All(p => !(bool)p.GetValue(config)!), "Exactly six defaults must be false.");
@@ -96,7 +96,7 @@ namespace DTMAPI.UnitTests
             var bounded = engine.BeginEquipmentFill();
             FirstFill(fuel, boundedStack);
             engine.CompleteEquipmentFill(bounded);
-            Check(fuel.Amount == 100 && boundedStack.count == 100, "Only 99 extra transfers are allowed per interaction.");
+            Check(fuel.Amount == 200 && DolocAPI.SelectedItem == null, "All 200 items must transfer when capacity permits.");
 
             foreach (bool mutateBeforeThrow in new[] { false, true })
             {
@@ -105,18 +105,10 @@ namespace DTMAPI.UnitTests
                 var attempt = engine.BeginEquipmentFill();
                 FirstFill(fuel, stack);
                 fuel.ThrowBefore = !mutateBeforeThrow; fuel.ThrowAfter = mutateBeforeThrow;
-                engine.CompleteEquipmentFill(attempt);
+                OneActionCallbacks.AgentStateInteractExitPostfix(attempt);
                 Check(stack.count == 8 && fuel.Amount == (mutateBeforeThrow ? 2 : 1), "An ambiguous native failure must stop without duplicating a paid item.");
             }
 
-            runtime.InstallHooksAtomically();
-            OneActionHookInstaller.FailCleanup = true;
-            try { runtime.DeactivateOwner(); throw new Exception("Unpatch failure was hidden."); } catch (InvalidOperationException) { }
-            OneActionCallbacks.ToolColliderHandleToolsPrefix(tool, Collider(second), out var detached);
-            Check(detached == null, "Callback must detach even when unpatch fails.");
-            OneActionHookInstaller.FailCleanup = false;
-            runtime.DeactivateOwner();
-            Check(runtime.InstalledPatchCount == 0, "Unpatch can be retried.");
         }
         private static Collider2D Collider(DungeonResource resource) => new Collider2D { Renderer = new DungeonResourceRenderer { DungeonResource = resource } };
         private static void NativeHit(DungeonResource resource, ItemTool tool) { resource._Fell(new ResourceFellData(resource, tool, default)); DolocAPI.CostToolEnergy(); }

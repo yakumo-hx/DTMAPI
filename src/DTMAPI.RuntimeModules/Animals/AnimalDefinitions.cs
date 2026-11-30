@@ -29,7 +29,7 @@ namespace DTMAPI.RuntimeModules.Animals
                     if (animators.ContainsKey(key)) throw new InvalidDataException("AnimalAnimatorConflict: " + key);
                 foreach (string path in new[] { row.AnimatorBundle, row.FrameManifest }.Where(p => p.Length != 0)) owner.Reference(path).Inspect();
             }
-            var scope = owner.CreateContribution("animal-definitions"); scope.UseProvider(AnimalModule.ProviderId);
+            var scope = owner.CreateContribution("animal-definitions");
             var registration = new DefinitionRegistration(this, scope, candidate);
             try
             {

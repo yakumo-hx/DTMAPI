@@ -1,4 +1,4 @@
-# Shared game-session helpers. Definitions only; PowerShell 5.1 compatible.
+﻿# Shared game-session helpers. Definitions only; PowerShell 5.1 compatible.
 function Test-DtmApiDolocTownGamePath {
     param(
         [Parameter(Mandatory = $true)] [string] $Path
@@ -34,44 +34,14 @@ function Assert-DtmApiDolocTownGamePath {
     )
 
     if (-not (Test-DtmApiDolocTownGamePath -Path $Path)) {
-        Throw-DtmApiInstallerError `
-            -Code 'DTM-E1002' `
-            -Chinese '游戏目录无效；目标文件夹必须同时包含 DolocTown.exe 和 DolocTown_Data。' `
-            -English 'The game directory is invalid; it must contain both DolocTown.exe and DolocTown_Data.' `
-            -Detail "$Source`: $Path"
+        throw "找不到游戏，请检查 $Source 的路径：$Path"
     }
 }
 
 function Resolve-DtmApiExplicitGamePath {
-    param(
-        [Parameter(Mandatory = $true)] [string] $Path,
-        [Parameter(Mandatory = $true)] [string] $Source
-    )
-
-    try {
-        $full = [System.IO.Path]::GetFullPath($Path)
-        if (-not (Test-Path -LiteralPath $full -PathType Container)) {
-            Throw-DtmApiInstallerError `
-                -Code 'DTM-E1002' `
-                -Chinese '指定的游戏目录不存在。' `
-                -English 'The configured game directory does not exist.' `
-                -Detail "$Source`: $Path"
-        }
-        $resolved = (Resolve-Path -LiteralPath $full).Path
-        Assert-DtmApiDolocTownGamePath -Path $resolved -Source $Source
-        return $resolved
-    }
-    catch {
-        if ((Get-DtmApiInstallerFailureInfo -ErrorRecord $_).Code -eq 'DTM-E1002') {
-            throw
-        }
-        Throw-DtmApiInstallerError `
-            -Code 'DTM-E1002' `
-            -Chinese '指定的游戏路径包含非法字符或无法解析。' `
-            -English 'The configured game path contains invalid characters or cannot be resolved.' `
-            -Detail "$Source`: $Path; $($_.Exception.Message)" `
-            -InnerException $_.Exception
-    }
+    param([string] $Path, [string] $Source)
+    Assert-DtmApiDolocTownGamePath -Path $Path -Source $Source
+    return (Resolve-Path -LiteralPath $Path).Path
 }
 
 function Resolve-DtmApiSteamLibraryGamePath {
@@ -156,9 +126,5 @@ function Resolve-DolocTownGamePath {
     if ($AllowMissing) {
         return $null
     }
-    Throw-DtmApiInstallerError `
-        -Code 'DTM-E1002' `
-        -Chinese '无法定位《多洛可小镇》目录。请把安装包完整复制到 DolocTown.exe 所在文件夹，或设置 DTMAPI_GAME_DIR/local.settings.json。' `
-        -English 'Doloc Town could not be located. Copy the complete installer package beside DolocTown.exe, or set DTMAPI_GAME_DIR/local.settings.json.' `
-        -Detail 'Only an explicit path, a colocated package, or the current Workshop package library appmanifest is considered.'
+    throw '找不到游戏，请设置 DTMAPI_GAME_DIR 或 local.settings.json 的 GameDir。'
 }

@@ -1,128 +1,153 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using static DTMAPI.MultiPlatformInstaller.RuntimePackageFiles;
 
 namespace DTMAPI.MultiPlatformInstaller;
 
 internal static class InstallAction
 {
-    public static InstallerResult Run(PackageLayout package, string gameDir, PlatformEnvironment platform)
+    internal static int Run(string package, string game, HostKind host)
     {
-        package.ValidateInstallPayload();
-        if (platform.IsGameRunning(gameDir, out string processDetail))
-            throw new InstallerException(InstallerCodes.GameRunning, 3,
-                "检测到《多洛可小镇》仍在运行。请完全退出游戏后重试。",
-                "Doloc Town is still running. Fully exit the game before retrying.", processDetail);
-
-        using IDisposable mutationLock = platform.AcquireMutationLock(gameDir);
-        RuntimeTransaction transaction = new(gameDir);
-        transaction.PrepareForInstall();
-
-        bool bepInExWasComplete = BepInExInstaller.IsComplete(gameDir);
-        if (!bepInExWasComplete)
+        string target = Path.Combine(package, ReleaseManifest);
+        bool installedBefore = Program.InstalledVersion(game) != null;
+        string version;
+        try
         {
-            string scratch = FileSystemSafety.CombineUnder(gameDir,
-                ".dtmapi-multiplatform-bepinex-source-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(scratch);
+            var files = PayloadFiles().Select(file => (Source: PayloadDirectory + file, Destination: file))
+                .Append((Source: ReleaseManifest, Destination: "DTMAPI/release-manifest.json")).ToArray();
+            foreach (string relative in files.Select(file => file.Source).Append(BepInExArchive))
+            {
+                var file = new FileInfo(Path.Combine(package, relative));
+                if (!file.Exists) return Incomplete(relative);
+                if (file.Length == 0) return Incomplete(relative, damaged: true);
+            }
+            JsonNode? release = JsonNode.Parse(File.ReadAllText(target));
+            version = (string?)release?["DTMAPIVersion"] ?? "";
+            string? commit = (string?)release?["BuildCommit"];
+            if (version.Length == 0 || string.IsNullOrWhiteSpace(commit)) return Incomplete(ReleaseManifest, damaged: true);
+
+            Console.WriteLine(InstallerText.Installing(version));
+            Console.WriteLine(InstallerText.StepRemoveOld);
+            var obsolete = new[] { RuntimeDirectory.TrimEnd('/'), "DTMAPI/components", "DTMAPI/tools" }
+                .Select(path => Path.Combine(game, path)).Concat(Directory.GetDirectories(game).Where(path =>
+                    UninstallCleanup.ScratchPrefixes.Any(prefix => Path.GetFileName(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))));
+            foreach (string directory in obsolete)
+            {
+                target = directory;
+                FileSystemSafety.AssertNoLinksOnExistingPath(game, target);
+                if (Directory.Exists(target)) RemoveDirectory(directory, ref target);
+            }
+
+            Console.Write(InstallerText.StepCopy(0, files.Length));
+            int copied = 0;
             try
             {
-                IReadOnlyList<InstallFile> bepInExFiles = BepInExInstaller.PrepareFiles(package, scratch);
-                transaction.Execute(bepInExFiles, null, "bepinex");
+                foreach (var file in files)
+                {
+                    target = Path.Combine(game, file.Destination);
+                    FileSystemSafety.AssertNoLinksOnExistingPath(game, target);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(Path.Combine(package, file.Source), target, overwrite: true);
+                    Console.Write("\r" + InstallerText.StepCopy(++copied, files.Length));
+                }
             }
-            finally
+            finally { Console.WriteLine(); }
+
+            target = Path.Combine(package, BepInExArchive);
+            using (ZipArchive archive = ZipFile.OpenRead(target))
             {
-                try
+                var entries = archive.Entries.Where(entry => entry.Name.Length > 0).ToArray();
+                if (entries.Length == 0) return Incomplete(BepInExArchive, damaged: true);
+                bool Missing(ZipArchiveEntry entry)
                 {
-                    if (Directory.Exists(scratch))
+                    var file = new FileInfo(Path.Combine(game, entry.FullName));
+                    return !file.Exists || file.Length == 0;
+                }
+                if (entries.Any(entry => !entry.Name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) && Missing(entry)))
+                {
+                    Console.WriteLine(InstallerText.StepBepInEx);
+                    var scratch = Directory.CreateDirectory(Path.Combine(game, ".dtmapi-multiplatform-bepinex-source-" + Guid.NewGuid().ToString("N")));
+                    string unpacked = Path.Combine(scratch.FullName, "entry");
+                    foreach (var entry in entries.Where(Missing))
                     {
-                        FileSystemSafety.AssertNoLinksOnExistingPath(gameDir, scratch);
-                        Directory.Delete(scratch, true);
+                        target = Path.GetFullPath(Path.Combine(game, entry.FullName));
+                        FileSystemSafety.AssertNoLinksOnExistingPath(game, target);
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        // A stopped extraction must not leave a partial DLL that looks installed.
+                        entry.ExtractToFile(unpacked);
+                        File.Move(unpacked, target, overwrite: true);
                     }
+                    scratch.Delete();
                 }
-                catch
-                {
-                    // This scratch contains package/download bytes only and is non-authoritative.
-                }
+                else Console.WriteLine(InstallerText.BepInExPresent);
             }
+
+            Console.WriteLine(InstallerText.StepRecord);
+            target = Path.Combine(game, "DTMAPI/install-state.json");
+            FileSystemSafety.AssertNoLinksOnExistingPath(game, target);
+            File.WriteAllText(target, new JsonObject {
+                ["DTMAPIVersion"] = version, ["BuildCommit"] = commit,
+                ["InstalledAt"] = DateTime.UtcNow.ToString("O"), ["Platform"] = host.ToString()
+            }.ToJsonString());
         }
-
-        if (!BepInExInstaller.IsComplete(gameDir))
-            throw new InstallerException(InstallerCodes.LocalAccess, 3,
-                "BepInEx/Doorstop 安装后仍不完整，Runtime 安装已停止。",
-                "BepInEx/Doorstop remained incomplete after repair; Runtime installation stopped.");
-
-        InstallStateV1 state = BuildInstallState(package, gameDir, platform, bepInExWasComplete);
-        transaction.Execute(package.InstallFiles, state, "runtime");
-
-        StatusReport status = StatusAction.Evaluate(package, gameDir, platform);
-        if (status.Files != FileHealth.Healthy)
-            throw new InstallerException(InstallerCodes.PackageInvalid, 3,
-                "Runtime 文件已写入，但最终只读校验未通过。",
-                "Runtime files were written, but the final read-only validation did not pass.", StatusAction.Format(status));
-
-        List<string> details = new()
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or InvalidOperationException)
         {
-            "GameDir=" + gameDir,
-            "Runtime=" + package.ReleaseManifest.DTMAPIVersion,
-            "Host=" + platform.HostLabel,
-            StatusAction.Format(status)
-        };
-        if (platform.HostKind == HostKind.Linux)
-        {
-            details.Add("[FILES INSTALLED — ONE REQUIRED STEP REMAINS]");
-            details.Add("Steam Deck / Linux setup is not finished. Open Steam > Doloc Town > Properties > General > Launch Options and paste exactly:");
-            details.Add(PlatformEnvironment.RequiredLinuxLaunchOption);
-            details.Add("Without this setting, the game may open normally but DTMAPI will not load.");
+            return Incomplete(target == Path.Combine(package, ReleaseManifest) ? ReleaseManifest : BepInExArchive, damaged: true);
         }
-        else if (platform.HostKind == HostKind.WineOrCrossOver)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            details.Add("CrossOver setup still requires this existing game Bottle: Wine Configuration > Libraries > winhttp > Native, then Builtin.");
+            Program.Error(InstallerText.InstallFailed);
+            Console.WriteLine(InstallerText.CannotWrite(target));
+            Console.WriteLine(InstallerText.Reason(InstallerText.SystemMessage(ex)));
+            Console.WriteLine(InstallerText.InstallRetry);
+            return 3;
         }
-
-        return InstallerResult.Success(InstallerCodes.Installed,
-            platform.HostKind == HostKind.Linux
-                ? "DTMAPI 文件安装完成；仍必须填写 Steam 启动选项。"
-                : "DTMAPI Runtime 安装并校验完成。",
-            platform.HostKind == HostKind.Linux
-                ? "DTMAPI files are installed; the Steam launch option is still required."
-                : "DTMAPI Runtime installation and verification completed.", details.ToArray());
+        ShowCompletion(version, host, installedBefore);
+        return 0;
     }
 
-    private static InstallStateV1 BuildInstallState(PackageLayout package, string gameDir, PlatformEnvironment platform, bool bepInExWasComplete)
+    private static void RemoveDirectory(string directory, ref string target)
     {
-        InstallStateV1 state = new()
+        target = directory;
+        foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
         {
-            InstalledAt = DateTime.UtcNow.ToString("O"),
-            DTMAPIVersion = package.ReleaseManifest.DTMAPIVersion,
-            BinaryVersion = package.ReleaseManifest.BinaryVersion,
-            SourceRepoCommit = package.ReleaseManifest.BuildCommit,
-            GameDir = gameDir,
-            PluginDir = FileSystemSafety.CombineUnder(gameDir, "BepInEx/plugins/DTMAPI"),
-            BepInExDetectedBeforeInstall = bepInExWasComplete,
-            BepInExInstalledByDTMAPI = !bepInExWasComplete,
-            InstallerHost = platform.HostLabel,
-            ShowNativeTitleEntry = package.HostManifest.ShowNativeTitleEntry,
-            OptionalComponents = package.ReleaseManifest.OptionalComponents
-        };
-        foreach (InstallFile file in package.InstallFiles)
-        {
-            state.FilesInstalled.Add(new InstalledFileReceipt
-            {
-                Kind = file.Kind,
-                Path = FileSystemSafety.CombineUnder(gameDir, file.TargetRelativePath),
-                RelativePath = file.TargetRelativePath,
-                Sha256 = file.Sha256,
-                Length = file.Length,
-                FileVersion = file.FileVersion,
-                ComponentId = file.ComponentId
-            });
+            target = entry.FullName;
+            if (entry is DirectoryInfo child && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                RemoveDirectory(child.FullName, ref target);
+            else entry.Delete();
         }
-        state.FilesInstalled.Add(new InstalledFileReceipt
+        target = directory;
+        Directory.Delete(directory);
+    }
+
+    private static int Incomplete(string path, bool damaged = false)
+    {
+        Program.Error(damaged ? InstallerText.DamagedPackageFile(path) : InstallerText.PackageIncomplete(path));
+        Console.WriteLine(InstallerText.PackageIncompleteHow);
+        return 3;
+    }
+
+    private static void ShowCompletion(string version, HostKind host, bool installedBefore)
+    {
+        // Linux 上第一次装还要填启动选项；以前装过的多半填过了，那一行照样列出来。
+        if (host == HostKind.Linux && !installedBefore) Program.Prompt(InstallerText.LinuxOneStepLeft(version));
+        else Program.Success(InstallerText.InstallDone(version));
+        if (host == HostKind.Linux)
         {
-            Kind = "install-state",
-            Path = FileSystemSafety.CombineUnder(gameDir, "DTMAPI/install-state.json"),
-            RelativePath = "DTMAPI/install-state.json"
-        });
-        return state;
+            Console.WriteLine(InstallerText.LinuxOpenLaunchOptions);
+            Program.Prompt("WINEDLLOVERRIDES=\"winhttp=n,b\" %command%");
+            Console.WriteLine(InstallerText.LinuxWithoutIt);
+        }
+        Console.WriteLine(InstallerText.NextStep);
+        if (host == HostKind.CrossOver)
+        {
+            Program.Prompt(InstallerText.CrossOverSetWinhttp);
+            Console.WriteLine(InstallerText.CrossOverStart);
+        }
+        else Console.WriteLine(InstallerText.HowToConfirm);
     }
 }

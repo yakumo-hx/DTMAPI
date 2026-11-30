@@ -11,7 +11,8 @@ internal static class OfficialLocalPaths
     public static string ModsRoot => Path.Combine(PersistentRoot, "MODS");
     public static string Destination(string uniqueId)
     {
-        SourceStateService.ValidateLocalInstallUniqueId(uniqueId);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(uniqueId, @"^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)+$"))
+            throw new InvalidDataException("UniqueID must be dotted and path-safe.");
         return Path.Combine(ModsRoot, uniqueId);
     }
     public static void AddStatus(CommandReport report, string uniqueId)

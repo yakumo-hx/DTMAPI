@@ -4,8 +4,8 @@
   </PropertyGroup>
   <Import Project="../DTMAPI.UnitTests/Suite.props" />
   <ItemGroup>
-    <Compile Include="../../sdk/examples/OwnedCleanup/ModEntry.cs" Link="AuthorExamples/OwnedCleanup.cs" />
-    <Compile Include="../../sdk/examples/LegacyConfig/ModEntry.cs" Link="AuthorExamples/LegacyConfig.cs" />
+    <Compile Include="../../sdk/examples/OwnedCleanup/CleanupDemo.cs" Link="AuthorExamples/OwnedCleanup.cs" />
+    <Compile Include="../../sdk/examples/LegacyConfig/LegacySettings.cs" Link="AuthorExamples/LegacyConfig.cs" />
     <Compile Include="../DTMAPI.UnitTests/Shared/NativeApiFixture.cs" Link="Shared/NativeApiFixture.cs" />
     <Compile Include="../DTMAPI.UnitTests/Shared/NativeShapeFixture.cs" Link="Shared/NativeShapeFixture.cs" />
     <Compile Include="../DTMAPI.UnitTests/Shared/NativeConfigurationFixture.cs" Link="Shared/NativeConfigurationFixture.cs" />
@@ -15,10 +15,9 @@
     <Compile Include="../DTMAPI.UnitTests/Shared/RepositoryPaths.cs" Link="Shared/RepositoryPaths.cs" />
     <Compile Include="../DTMAPI.UnitTests/Shared/PersistentRootFixture.cs" Link="Shared/PersistentRootFixture.cs" />
     <Compile Include="../DTMAPI.UnitTests/Shared/OfficialSourceFixture.cs" Link="Shared/OfficialSourceFixture.cs" />
-    <Compile Include="../DTMAPI.UnitTests/Shared/RetryingOwnerFixture.cs" Link="Shared/RetryingOwnerFixture.cs" />
+    <Compile Include="../DTMAPI.UnitTests/Shared/RuntimeRegistryFixture.cs" Link="Shared/RuntimeRegistryFixture.cs" />
     <Compile Include="../DTMAPI.UnitTests/Shared/Assertions.cs" Link="Shared/Assertions.cs" />
     <Compile Include="../DTMAPI.UnitTests/Shared/ReflectionAssertions.cs" Link="Shared/ReflectionAssertions.cs" />
-    <Compile Include="../DTMAPI.UnitTests/Shared/CoreOwnerCounts.cs" Link="Shared/CoreOwnerCounts.cs" />
     <ProjectReference Include="../../src/DTMAPI.Abstractions/DTMAPI.Abstractions.csproj" />
     <ProjectReference Include="../../src/DTMAPI.Core/DTMAPI.Core.csproj" />
     <ProjectReference Include="../../src/DTMAPI.ModConfigMenu/DTMAPI.ModConfigMenu.csproj" />

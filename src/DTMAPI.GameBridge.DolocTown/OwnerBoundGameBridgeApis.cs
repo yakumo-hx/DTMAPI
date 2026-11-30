@@ -12,9 +12,6 @@ namespace DTMAPI.GameBridge.DolocTown
         internal static IOwnerBoundApiFactory ForItemDisplayName(IItemDisplayNameApi api) =>
             Factory<IItemDisplayNameApi>((owner, active) => new ItemDisplayNameFacade(api, owner, active));
 
-        internal static IOwnerBoundApiFactory ForCropHarvesting(ICropHarvestingApi api) =>
-            Factory<ICropHarvestingApi>((owner, active) => new CropHarvestingFacade(api, owner, active));
-
         private static IOwnerBoundApiFactory Factory<TApi>(Func<IManifest, Action, TApi> create) where TApi : class =>
             new TypedFactory<TApi>(create);
 
@@ -52,12 +49,6 @@ namespace DTMAPI.GameBridge.DolocTown
                 ensureOwnerActive();
             }
 
-            protected void EnsureOwner(IManifest supplied)
-            {
-                ensureOwnerActive();
-                if (supplied == null || !string.Equals(supplied.UniqueID, Owner.UniqueID, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("GameBridge API for owner '" + Owner.UniqueID + "' can't mutate resources for another owner.");
-            }
         }
 
         private sealed class ItemDisplayNameFacade : FacadeBase, IItemDisplayNameApi
@@ -71,13 +62,5 @@ namespace DTMAPI.GameBridge.DolocTown
             }
         }
 
-        private sealed class CropHarvestingFacade : FacadeBase, ICropHarvestingApi
-        {
-            private readonly ICropHarvestingApi inner;
-            public CropHarvestingFacade(ICropHarvestingApi inner, IManifest owner, Action active) : base(owner, active) { this.inner = inner; }
-            public CropHarvestResult ScanMatureCrops(IManifest owner, CropHarvestRequest request) { EnsureOwner(owner); return inner.ScanMatureCrops(Owner, request); }
-            public CropHarvestResult HarvestMatureCrops(IManifest owner, CropHarvestRequest request) { EnsureOwner(owner); return inner.HarvestMatureCrops(Owner, request); }
-            public BridgeFeatureStatus GetStatus(string uniqueId) { EnsureActive(); return inner.GetStatus(uniqueId); }
-        }
     }
 }

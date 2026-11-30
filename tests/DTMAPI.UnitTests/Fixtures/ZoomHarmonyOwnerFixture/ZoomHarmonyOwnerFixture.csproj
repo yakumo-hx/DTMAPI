@@ -31,7 +31,6 @@
     </Reference>
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="OwnerLifetime.cs" />
     <Reference Include="DTMAPI.Core" Condition="'$(FrozenCore)' != ''">
       <HintPath>$(FrozenCore)</HintPath>
     </Reference>

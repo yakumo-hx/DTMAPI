@@ -18,7 +18,6 @@ using DTMAPI.Abstractions;
 using DTMAPI.BepInExBootstrap;
 using DTMAPI.Core.Diagnostics;
 using DTMAPI.Core.Logging;
-using DTMAPI.Core.Manager;
 using DTMAPI.Core.Manifesting;
 using DTMAPI.Core.Runtime;
 using DTMAPI.Core.Services;
@@ -175,18 +174,16 @@ namespace DTMAPI.UnitTests
         private static void TitleSettingsBoundaryClosesOnlyItsOwnedRuntimeMenu()
         {
             var runtime = new DtmApiRuntime(new FakeHost(NewTempGameDir()), new ConfigMenuRegistry());
-            var titleHost = new ReflectedTitleMenuSettingsUi(runtime, new ConfigMenuRegistry());
-            MethodInfo resetBoundary = typeof(ReflectedTitleMenuSettingsUi).GetMethod("ResetBoundaryState", BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException("Title settings ResetBoundaryState should exist.");
+            var settings = new TitleSettingsController(runtime, new ConfigMenuRegistry());
 
             runtime.UI.OpenCustomMenu("DTMAPI.DebugConsole");
-            resetBoundary.Invoke(titleHost, new object[] { "title hidden" });
-            Assert(runtime.UI.IsOpen && runtime.UI.ActiveMenuId == "DTMAPI.DebugConsole", "The hidden title host must not close another UI owner's custom runtime menu.");
+            settings.ResetBoundary("title hidden");
+            Assert(runtime.UI.IsOpen && runtime.UI.ActiveMenuId == "DTMAPI.DebugConsole", "The hidden title settings must not close another UI owner's custom runtime menu.");
 
             runtime.UI.Close();
-            runtime.UI.OpenDtmApiStatusPage();
-            resetBoundary.Invoke(titleHost, new object[] { "title hidden" });
-            Assert(!runtime.UI.IsOpen, "The hidden title host must still close its own DTMAPI manager page.");
+            runtime.UI.SetPage(DtmOverlayPage.Config);
+            settings.ResetBoundary("title hidden");
+            Assert(!runtime.UI.IsOpen, "The hidden title settings must still close its own page.");
             HiddenTitleSettingsSettleAndStillProcessNewBoundaryWork();
         }
 
@@ -195,58 +192,30 @@ namespace DTMAPI.UnitTests
             var menu = new ConfigMenuRegistry();
             var host = new FakeHost(NewTempGameDir());
             var runtime = new DtmApiRuntime(host, menu);
-            // This fixture intentionally does not Start the runtime, whose constructor installs a NullMonitor.
-            typeof(DtmApiRuntime).GetProperty(nameof(DtmApiRuntime.RuntimeMonitor))!.SetValue(runtime,
-                new FileMonitor(host, "DTMAPI", Path.Combine(host.GamePath, "hidden-title.log")));
-            var titleHost = CreateMountedTitleUi(runtime, menu, out FakeTitleGameObject panel, out FakeTitleGameObject button);
+            var settings = new TitleSettingsController(runtime, menu);
+
             runtime.UI.SetUiContext("NormalGameState", false, true, "hidden title regression");
-            runtime.UI.OpenDtmApiStatusPage();
-            titleHost.Update();
-            Assert(!runtime.UI.IsOpen && !panel.activeInHierarchy && button.activeInHierarchy,
-                "Leaving title must close its owned menu and hide the panel.");
-            int resets = panel.SetActiveCalls;
-            titleHost.Update();
-            titleHost.Update();
-            Assert(panel.SetActiveCalls == resets && button.SetActiveCalls == resets,
-                "A settled hidden title must not repeat panel or button SetActive each frame.");
+            runtime.UI.SetPage(DtmOverlayPage.Config);
+            settings.Update();
+            Assert(!runtime.UI.IsOpen, "Leaving title must close its owned menu.");
+            int settled = settings.Revision;
+            settings.Update();
+            settings.Update();
+            Assert(settings.Revision == settled, "Idle frames must leave the hidden page alone.");
 
             runtime.UI.OpenCustomMenu("DTMAPI.DebugConsole");
-            titleHost.Update();
-            Assert(runtime.UI.IsOpen && runtime.UI.ActiveMenuId == "DTMAPI.DebugConsole" && panel.SetActiveCalls == resets,
-                "Another owner's menu must remain open while the title host is idle.");
+            settings.Update();
+            Assert(runtime.UI.IsOpen && runtime.UI.ActiveMenuId == "DTMAPI.DebugConsole",
+                "Another owner's menu must remain open while the title settings are idle.");
             runtime.UI.Close();
-            runtime.UI.OpenDtmApiStatusPage();
-            titleHost.Update();
-            Assert(!runtime.UI.IsOpen && panel.SetActiveCalls == ++resets,
-                "A new owned menu request while already hidden must still be closed.");
+            runtime.UI.SetPage(DtmOverlayPage.Config);
+            settings.Update();
+            Assert(!runtime.UI.IsOpen, "A new owned menu request while already hidden must still be closed.");
 
-            var barrier = GetPrivateField<EditRenderBarrier>(titleHost, "editRenderBarrier");
-            barrier.Defer();
-            titleHost.Update();
-            Assert(!barrier.IsPending && panel.SetActiveCalls == ++resets,
-                "A deferred edit arriving while hidden must not survive into the next title session.");
-
-            var cancellation = new CancellationTokenSource();
-            CancellationToken token = cancellation.Token;
-            var pending = new System.Threading.Tasks.TaskCompletionSource<DtmCommandResult>();
-            SetPrivateField(titleHost, "platformCommandCancellation", cancellation);
-            SetPrivateField(titleHost, "pendingPlatformCommand", pending.Task);
-            titleHost.Update();
-            Assert(token.IsCancellationRequested && panel.SetActiveCalls == ++resets,
-                "An unfinished command arriving while hidden must still be cancelled.");
-
-            var completed = System.Threading.Tasks.Task.FromResult(new DtmCommandResult(
-                "hidden-completion", "DTMAPI.Tests", new DtmWorkResult(DtmWorkStatus.Succeeded), new[] { "done" }));
-            SetPrivateField(titleHost, "pendingPlatformCommand", completed);
-            titleHost.Update();
-            int completionLogs = host.Logs.Count(line => line.Contains("Mod command request=hidden-completion", StringComparison.Ordinal));
-            int outputLines = GetPrivateField<string[]>(titleHost, "platformCommandOutput").Length;
-            string completionStatus = GetPrivateField<string>(titleHost, "statusMessage");
-            resets++;
-            Assert(completionLogs == 1, "Command polling must publish its completed result before cleanup; actual completion logs=" + completionLogs + ".");
-            Assert(outputLines == 0, "Completed command output must not leak into the next title session; actual lines=" + outputLines + ".");
-            Assert(completionStatus.Length == 0, "Completed command status must not leak into the next title session; actual status=" + completionStatus + ".");
-            Assert(panel.SetActiveCalls == resets, "A completed command while hidden must run one boundary cleanup; expected=" + resets + "; actual=" + panel.SetActiveCalls + ".");
+            settings.RunCommand();
+            settings.Update();
+            Assert(!settings.CommandRunning && settings.CommandOutput.Length == 0 && settings.StatusMessage.Length == 0,
+                "A command started while hidden must not leave a pending request, output or status for the next title session.");
 
             var manifest = new ManifestModel { Name = "Hidden draft", Author = "DTMAPI", Version = "1.0.0", UniqueID = "DTMAPI.Tests.HiddenDraft" };
             bool enabled = false;
@@ -254,179 +223,38 @@ namespace DTMAPI.UnitTests
             menu.AddBoolOption(manifest, () => "Enabled", () => "", () => enabled, value => enabled = value);
             IConfigMenuRuntime menuRuntime = menu;
             IConfigMenuPage page = menuRuntime.GetPage(manifest.UniqueID)!;
+            settings.SelectConfigPage(manifest.UniqueID);
             menuRuntime.BeginEditing(manifest.UniqueID);
             Assert(page.Items[0].TrySetPendingValue("true", out _), "The test must create a real pending config draft.");
-            SetPrivateField(titleHost, "selectedConfigModId", manifest.UniqueID);
-            titleHost.Update();
-            Assert(!page.HasPendingChanges && !enabled && panel.SetActiveCalls == ++resets,
-                "A new selected-page draft while already hidden must be cancelled without applying it.");
-            titleHost.Update();
-            Assert(panel.SetActiveCalls == resets, "A cancelled draft must return the hidden host to its settled state.");
+            settings.Update();
+            Assert(!page.HasPendingChanges && !enabled && !runtime.UI.IsOpen,
+                "A selected-page draft made while hidden must be cancelled without applying it.");
+            settings.Update();
 
-            titleHost.ResetForSaveBoundary(1, false);
-            Assert(panel.SetActiveCalls == ++resets, "An explicit Save boundary must still run cleanup even after the title has settled.");
-            titleHost.ResetForTitleBoundary();
-            Assert(panel.SetActiveCalls == ++resets, "An explicit Title boundary must still run cleanup even after the title has settled.");
-            panel.Destroyed = true;
-            titleHost.Update();
-            Assert(!GetPrivateField<bool>(titleHost, "initialized"),
-                "Hidden steady state must keep detecting native destruction of mounted UI objects.");
-            titleHost.Shutdown("hidden boundary test");
-            Assert(GetPrivateField<bool>(titleHost, "inputOwnerClosed"), "Shutdown must still close the title input owner.");
+            runtime.UI.SetPage(DtmOverlayPage.Config);
+            settings.ResetForSaveBoundary();
+            Assert(!runtime.UI.IsOpen, "Loading a save closes the page.");
+            runtime.UI.SetPage(DtmOverlayPage.Config);
+            settings.ResetForTitleBoundary();
+            Assert(!runtime.UI.IsOpen, "Returning to title closes the page.");
+            settings.Shutdown();
+            Assert(settings.InputOwnerClosed, "Shutdown must still close the title input owner.");
         }
 
-        private static ReflectedTitleMenuSettingsUi CreateMountedTitleUi(DtmApiRuntime runtime, ConfigMenuRegistry menu,
-            out FakeTitleGameObject panel, out FakeTitleGameObject button)
-        {
-            var titleHost = new ReflectedTitleMenuSettingsUi(runtime, menu);
-            SetPrivateField(titleHost, "inputSettingsRegistered", true);
-            SetPrivateField(titleHost, "initialized", true);
-            SetPrivateField(titleHost, "objectType", typeof(FakeTitleUnityObject));
-            SetPrivateField(titleHost, "gameObjectType", typeof(FakeTitleGameObject));
-            SetPrivateField(titleHost, "root", new FakeTitleGameObject());
-            SetPrivateField(titleHost, "panelRoot", panel = new FakeTitleGameObject());
-            SetPrivateField(titleHost, "titleButtonRoot", button = new FakeTitleGameObject());
-            SetPrivateField(titleHost, "panelContentRoot", new FakeTitleGameObject());
-            return titleHost;
-        }
-
-        private static void TitleSettingsEventSystemDoesNotChooseInputSystemModuleWhenNotReady()
-        {
-            Type uiType = typeof(ReflectedTitleMenuSettingsUi);
-            MethodInfo select = uiType.GetMethod("TrySelectEventSystemInputModule", BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException("TrySelectEventSystemInputModule should exist.");
-
-            object ui = RuntimeHelpers.GetUninitializedObject(uiType);
-            SetPrivateField(ui, "inputSystemUiInputModuleType", typeof(FakeInputSystemUiInputModule));
-            SetPrivateField(ui, "standaloneInputModuleType", typeof(FakeStandaloneInputModule));
-            object?[] args = { null, null };
-            bool selected = (bool)(select.Invoke(ui, args) ?? false);
-            Assert(selected, "Title UI should keep a fallback path when Unity Input System is not initialized.");
-            Assert(ReferenceEquals(args[0], typeof(FakeStandaloneInputModule)), "Title UI should not select InputSystemUIInputModule before Unity Input System is initialized.");
-            Assert(((string?)args[1] ?? string.Empty).Contains("StandaloneInputModule", StringComparison.Ordinal), "Title UI fallback source should be visible in diagnostics.");
-
-            SetPrivateField(ui, "standaloneInputModuleType", null);
-            args = new object?[] { null, null };
-            selected = (bool)(select.Invoke(ui, args) ?? true);
-            Assert(!selected, "Title UI should defer EventSystem creation instead of creating InputSystemUIInputModule when no safe module is available.");
-            Assert(((string?)args[1] ?? string.Empty).Contains("not initialized", StringComparison.OrdinalIgnoreCase), "Deferred title EventSystem creation should explain the Input System state.");
-            TitleSettingsBorrowedEventSystemFollowsNativeLifetime();
-        }
-
-        private static void TitleSettingsBorrowedEventSystemFollowsNativeLifetime()
-        {
-            FakeTitleUnityObject.SceneSystems.Clear();
-            FakeTitleUnityObject.FindOneCalls = FakeTitleUnityObject.FindAllCalls = 0;
-            var menu = new ConfigMenuRegistry();
-            var runtime = new DtmApiRuntime(new FakeHost(NewTempGameDir()), menu);
-            var titleHost = CreateMountedTitleUi(runtime, menu, out _, out _);
-            SetPrivateField(titleHost, "eventSystemType", typeof(FakeTitleEventSystem));
-            MethodInfo ensure = typeof(ReflectedTitleMenuSettingsUi).GetMethod("EnsureEventSystem", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var first = new FakeTitleEventSystem();
-            FakeTitleUnityObject.SceneSystems.Add(first);
-            ensure.Invoke(titleHost, null);
-            ensure.Invoke(titleHost, null);
-            Assert(FakeTitleUnityObject.FindOneCalls == 1 && FakeTitleUnityObject.FindAllCalls == 0,
-                "An alive active borrowed scene EventSystem must avoid repeated global searches.");
-            first.Destroyed = true;
-            var second = new FakeTitleEventSystem();
-            FakeTitleUnityObject.SceneSystems.Add(second);
-            ensure.Invoke(titleHost, null);
-            Assert(ReferenceEquals(GetPrivateField<object>(titleHost, "borrowedEventSystem"), second) && FakeTitleUnityObject.FindOneCalls == 2,
-                "A Unity-destroyed borrowed component must be replaced by the scene's new EventSystem.");
-            second.gameObject.activeInHierarchy = false;
-            var third = new FakeTitleEventSystem();
-            FakeTitleUnityObject.SceneSystems.Add(third);
-            ensure.Invoke(titleHost, null);
-            Assert(ReferenceEquals(GetPrivateField<object>(titleHost, "borrowedEventSystem"), third) && FakeTitleUnityObject.FindOneCalls == 3,
-                "A deactivated scene EventSystem must stop suppressing a fresh active scene lookup.");
-            titleHost.ResetForSaveBoundary(1, false);
-            ensure.Invoke(titleHost, null);
-            titleHost.ResetForTitleBoundary();
-            ensure.Invoke(titleHost, null);
-            Assert(!third.Destroyed && !third.gameObject.Destroyed && FakeTitleUnityObject.FindOneCalls == 5,
-                "Save and Title boundaries must invalidate the borrowed reference without destroying the native owner.");
-
-            titleHost.ResetForTitleBoundary();
-            FakeTitleUnityObject.SceneSystems.Clear();
-            var owned = new FakeTitleEventSystem();
-            FakeTitleUnityObject.SceneSystems.Add(owned);
-            SetPrivateField(titleHost, "eventSystemRoot", owned.gameObject);
-            SetPrivateField(titleHost, "eventSystemComponent", owned);
-            ensure.Invoke(titleHost, null);
-            Assert(!owned.gameObject.Destroyed && FakeTitleUnityObject.FindAllCalls == 1,
-                "An owned fallback must remain alive when no native scene EventSystem exists.");
-            FakeTitleUnityObject.SceneSystems.Add(third);
-            ensure.Invoke(titleHost, null);
-            int finds = FakeTitleUnityObject.FindOneCalls + FakeTitleUnityObject.FindAllCalls;
-            ensure.Invoke(titleHost, null);
-            Assert(owned.gameObject.Destroyed && !third.Destroyed && !third.gameObject.Destroyed &&
-                ReferenceEquals(GetPrivateField<object>(titleHost, "borrowedEventSystem"), third) &&
-                FakeTitleUnityObject.FindOneCalls + FakeTitleUnityObject.FindAllCalls == finds,
-                "The fallback must still yield to a newly available native EventSystem, then reuse it without more global searches.");
-            titleHost.Shutdown("borrowed EventSystem test");
-            Assert(!third.Destroyed && !third.gameObject.Destroyed, "Shutdown must never destroy a borrowed native EventSystem.");
-            FakeTitleUnityObject.SceneSystems.Clear();
-        }
-
-        // These doubles model Unity's destroyed-object equality and active-only scene searches.
-        private class FakeTitleUnityObject
-        {
-            internal static readonly List<FakeTitleEventSystem> SceneSystems = new List<FakeTitleEventSystem>();
-            internal static int FindOneCalls, FindAllCalls;
-            internal bool Destroyed;
-            public static FakeTitleUnityObject? FindObjectOfType(Type type)
-            {
-                FindOneCalls++;
-                return SceneSystems.FirstOrDefault(item => type.IsInstanceOfType(item) && !item.Destroyed && !item.gameObject.Destroyed && item.gameObject.activeInHierarchy);
-            }
-            public static FakeTitleUnityObject[] FindObjectsOfType(Type type)
-            {
-                FindAllCalls++;
-                return SceneSystems.Where(item => type.IsInstanceOfType(item) && !item.Destroyed && !item.gameObject.Destroyed && item.gameObject.activeInHierarchy).ToArray();
-            }
-            public static void Destroy(FakeTitleUnityObject value) => value.Destroyed = true;
-            public static bool operator ==(FakeTitleUnityObject? left, FakeTitleUnityObject? right)
-            {
-                bool leftNull = left is null || left.Destroyed;
-                bool rightNull = right is null || right.Destroyed;
-                return leftNull || rightNull ? leftNull && rightNull : ReferenceEquals(left, right);
-            }
-            public static bool operator !=(FakeTitleUnityObject? left, FakeTitleUnityObject? right) => !(left == right);
-            public override bool Equals(object? value) => ReferenceEquals(this, value);
-            public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
-        }
-        private sealed class FakeTitleGameObject : FakeTitleUnityObject
-        {
-            public bool activeInHierarchy { get; set; } = true;
-            internal int SetActiveCalls;
-            public void SetActive(bool active) { SetActiveCalls++; activeInHierarchy = active; }
-        }
-        private sealed class FakeTitleEventSystem : FakeTitleUnityObject
-        {
-            public FakeTitleGameObject gameObject { get; } = new FakeTitleGameObject();
-        }
-
-        private sealed class FakeInputSystemUiInputModule { }
-        private sealed class FakeStandaloneInputModule { }
-
-        private static void TitleSettingsConfigPagerPreservesExplicitNavigation()
+        private static void TitleSettingsConfigListFollowsOnlyExplicitSelection()
         {
             Assert(
-                !ReflectedTitleMenuSettingsUi.ShouldFollowConfigListSelection(
+                !SettingsLayout.ShouldFollowConfigListSelection(
                     DtmOverlayPage.Config,
                     12,
                     "Config.Mod.01",
                     DtmOverlayPage.Config,
                     12,
                     "Config.Mod.01"),
-                "An ordinary dirty render in the same Config session must not reinterpret manual list paging as a selection request.");
-            Assert(
-                ReflectedTitleMenuSettingsUi.ResolveConfigListPageIndex(1, 16, 0, followSelection: false) == 1,
-                "Manual Next from page one must remain on the partial second page even while the selected Mod belongs to page one.");
+                "An ordinary dirty render in the same Config session must not scroll the list away from where the player left it.");
 
             Assert(
-                ReflectedTitleMenuSettingsUi.ShouldFollowConfigListSelection(
+                SettingsLayout.ShouldFollowConfigListSelection(
                     DtmOverlayPage.Config,
                     12,
                     "Config.Mod.01",
@@ -435,7 +263,7 @@ namespace DTMAPI.UnitTests
                     "Config.Mod.01"),
                 "A new overlay session must bring the selected Config Mod back into view even when its requested id did not change.");
             Assert(
-                ReflectedTitleMenuSettingsUi.ShouldFollowConfigListSelection(
+                SettingsLayout.ShouldFollowConfigListSelection(
                     DtmOverlayPage.Config,
                     13,
                     "Config.Mod.01",
@@ -443,45 +271,6 @@ namespace DTMAPI.UnitTests
                     13,
                     "Config.Mod.16"),
                 "A changed explicit config request must follow the requested Mod.");
-            Assert(
-                ReflectedTitleMenuSettingsUi.ResolveConfigListPageIndex(0, 16, 15, followSelection: true) == 1,
-                "An explicit request for the sixteenth Config Mod must reveal the second page.");
-            Assert(
-                ReflectedTitleMenuSettingsUi.ResolveConfigListPageIndex(9, 14, 0, followSelection: false) == 0,
-                "A stale manually selected list page must still clamp after the number of Config Mods shrinks.");
-
-            float pagerRight = ReflectedTitleMenuSettingsUi.ConfigListPagerX +
-                ReflectedTitleMenuSettingsUi.ConfigListPagerLabelWidth +
-                ReflectedTitleMenuSettingsUi.ConfigListPagerGap +
-                ReflectedTitleMenuSettingsUi.ConfigListPagerButtonWidth +
-                ReflectedTitleMenuSettingsUi.ConfigListPagerGap +
-                ReflectedTitleMenuSettingsUi.ConfigListPagerButtonWidth;
-            Assert(
-                pagerRight < ReflectedTitleMenuSettingsUi.ConfigDetailPaneX,
-                "The Config Mod pager must remain wholly inside the left column instead of overlapping the detail title.");
-            Assert(
-                ReflectedTitleMenuSettingsUi.ConfigListPagerButtonWidth > 30f &&
-                ReflectedTitleMenuSettingsUi.ConfigListPagerHeight > 22f,
-                "The Config Mod pager must enlarge both dimensions of the old 30x22 hit targets.");
-            Assert(
-                ReflectedTitleMenuSettingsUi.ConfigListPagedRowStartY <=
-                    ReflectedTitleMenuSettingsUi.ConfigListPagerY - ReflectedTitleMenuSettingsUi.ConfigListPagerHeight - 8f &&
-                ReflectedTitleMenuSettingsUi.ConfigListSinglePageRowStartY == ReflectedTitleMenuSettingsUi.ConfigListPagerY,
-                "Paged Config rows must start below their dedicated navigation row while a single-page list retains the original compact row position.");
-        }
-
-        private static void GameBridgeOwnerRetainingServicesExposeCleanupBoundary()
-        {
-            Assembly bridgeAssembly = typeof(DolocTownGameBridge).Assembly;
-            string[] ownerRetainingTypes =
-            {
-                "DTMAPI.GameBridge.DolocTown.CropHarvestingService"
-            };
-            foreach (string typeName in ownerRetainingTypes)
-            {
-                Type type = bridgeAssembly.GetType(typeName) ?? throw new InvalidOperationException("Owner-retaining GameBridge type missing: " + typeName + ".");
-                Assert(type.GetMethod("RemoveOwner", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) != null, typeName + " should expose the GameBridge owner cleanup boundary.");
-            }
         }
 
         private static void
@@ -502,13 +291,13 @@ namespace DTMAPI.UnitTests
                 events.Save.SaveSaving += (_, _) =>
                     throw new InvalidOperationException(
                         "prepared-sidecar-write-failed");
-                runtime.Start();
+                runtime.Start(string.Empty);
 
                 Assert(
                     !runtime.TryNotifySaveSaving(2),
                     "A failed SaveSaving participant must veto the native save boundary.");
                 Assert(
-                    runtime.CreateSnapshot().Errors.Any(
+                    runtime.Diagnostics.GetErrors().Any(
                         error =>
                             error.Owner ==
                                 "DTMAPI.Tests.SaveSavingFailure" &&
@@ -550,14 +339,8 @@ namespace DTMAPI.UnitTests
                 Path.GetTempPath(),
                 "DTMAPI-tests-persistent",
                 Guid.NewGuid().ToString("N"));
-            string authorStateRoot = Path.Combine(
-                Path.GetTempPath(),
-                "DTMAPI-tests-author-state",
-                Guid.NewGuid().ToString("N"));
             string? previousPersistentRoot = Environment.GetEnvironmentVariable(
                 "DTMAPI_DOLOC_PERSISTENT_ROOT");
-            string? previousAuthorRoot = Environment.GetEnvironmentVariable(
-                "DTMAPI_AUTHOR_STATE_ROOT");
             const ulong committedId = 3749000101UL;
             const ulong candidateId = 3749000102UL;
             try
@@ -565,9 +348,6 @@ namespace DTMAPI.UnitTests
                 Environment.SetEnvironmentVariable(
                     "DTMAPI_DOLOC_PERSISTENT_ROOT",
                     persistentRoot);
-                Environment.SetEnvironmentVariable(
-                    "DTMAPI_AUTHOR_STATE_ROOT",
-                    authorStateRoot);
 
                 var runtime = new DtmApiRuntime(
                     new FakeHost(gameDir),
@@ -583,15 +363,14 @@ namespace DTMAPI.UnitTests
                     () => new ArrayList());
 
                 Assert(bridge.CaptureNativeWorkshopSubscriptions(
-                        "unit-official-ui-initial",
                         committedManager,
                         requireSteamInitialized: false),
                     "The official-UI transaction fixture must publish an initial committed native snapshot.");
-                runtime.Start();
-                string snapshotPath = AuthorSourceStateStore.GetWorkshopSnapshotPath(gameDir);
-                Assert(File.ReadAllText(snapshotPath).Contains(
-                        committedId.ToString(CultureInfo.InvariantCulture),
-                        StringComparison.Ordinal),
+                runtime.Start(string.Empty);
+                bool HasSubscription(ulong id) => ((NativeWorkshopSubscriptionSnapshot)typeof(DtmApiRuntime)
+                    .GetField("nativeWorkshopSubscriptions", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .GetValue(runtime)!).TryGet(id, out _);
+                Assert(HasSubscription(committedId),
                     "The initial committed Workshop source authority should be observable before opening the official UI.");
 
                 object previewUi = new object();
@@ -599,9 +378,7 @@ namespace DTMAPI.UnitTests
                 bridge.HandleNativeModManagerReloaded(
                     candidateManager,
                     requireSteamInitialized: false);
-                Assert(File.ReadAllText(snapshotPath).Contains(
-                        committedId.ToString(CultureInfo.InvariantCulture),
-                        StringComparison.Ordinal),
+                Assert(HasSubscription(committedId),
                     "Opening the official UI must stage only a preview and retain the committed source snapshot.");
 
                 bridge.BeginOfficialModUiClose(previewUi);
@@ -611,9 +388,7 @@ namespace DTMAPI.UnitTests
                 bridge.ObserveOfficialModManagerSave(candidateManager, succeeded: false);
                 bridge.CompleteOfficialModUiClose(previewUi);
                 bridge.Update();
-                Assert(File.ReadAllText(snapshotPath).Contains(
-                        committedId.ToString(CultureInfo.InvariantCulture),
-                        StringComparison.Ordinal),
+                Assert(HasSubscription(committedId),
                     "A failed native SaveModManager result must discard the close candidate without refreshing DTMAPI.");
 
                 object mismatchedUi = new object();
@@ -628,7 +403,7 @@ namespace DTMAPI.UnitTests
                 bridge.ObserveOfficialModManagerSave(committedManager, succeeded: true);
                 bridge.CompleteOfficialModUiClose(mismatchedUi);
                 bridge.Update();
-                Assert(File.ReadAllText(snapshotPath).Contains(committedId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal),
+                Assert(HasSubscription(committedId),
                     "A successful save for a different ModManager instance must not authorize the official UI candidate.");
 
                 object committedUi = new object();
@@ -642,48 +417,35 @@ namespace DTMAPI.UnitTests
                     requireSteamInitialized: false);
                 bridge.ObserveOfficialModManagerSave(candidateManager, succeeded: true);
                 bridge.CompleteOfficialModUiClose(committedUi);
-                Assert(File.ReadAllText(snapshotPath).Contains(
-                        committedId.ToString(CultureInfo.InvariantCulture),
-                        StringComparison.Ordinal),
+                Assert(HasSubscription(committedId),
                     "A successful close must defer publication until the next GameBridge frame.");
 
                 bridge.Update();
-                string committedText = File.ReadAllText(snapshotPath);
-                Assert(committedText.Contains(
-                        candidateId.ToString(CultureInfo.InvariantCulture),
-                        StringComparison.Ordinal) &&
-                    !committedText.Contains(
-                        committedId.ToString(CultureInfo.InvariantCulture),
-                        StringComparison.Ordinal),
+                Assert(HasSubscription(candidateId) &&
+                    !HasSubscription(committedId),
                     "The next GameBridge frame must publish exactly the successful close candidate.");
-                runtime.NotifyRuntimeShutdown("unit-official-mod-ui-commit");
+                runtime.NotifyRuntimeShutdown();
             }
             finally
             {
                 Environment.SetEnvironmentVariable(
                     "DTMAPI_DOLOC_PERSISTENT_ROOT",
                     previousPersistentRoot);
-                Environment.SetEnvironmentVariable(
-                    "DTMAPI_AUTHOR_STATE_ROOT",
-                    previousAuthorRoot);
             }
         }
 
         private static void NativeWorkshopOptionalInfoFailureRetainsRequiredAuthorityWithoutInventingEnablement()
         {
             string? previousPersistentRoot = Environment.GetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT");
-            string? previousAuthorRoot = Environment.GetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT");
             try
             {
                 const ulong failingWorkshopId = 3749000025UL;
                 string failingGameDir = NewTempGameDir();
                 string failingPersistentRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-persistent", Guid.NewGuid().ToString("N"));
-                string failingAuthorRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-author-state", Guid.NewGuid().ToString("N"));
                 string failingUniqueId = "Yuuka.DTMAPI.NativeInfoFailure";
                 string failingWorkshopRoot = Path.Combine(failingGameDir, "steamapps", "workshop", "content", "2285550", failingWorkshopId.ToString(CultureInfo.InvariantCulture));
                 WriteSourceAuthorityContentPack(failingWorkshopRoot, failingUniqueId, "Optional native-info failure");
                 Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", failingPersistentRoot);
-                Environment.SetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT", failingAuthorRoot);
                 WriteOfficialModInfos(failingPersistentRoot, new OfficialModInfoTestEntry("Workshop." + failingWorkshopId.ToString(CultureInfo.InvariantCulture), true, "Workshop"));
 
                 var failingRuntime = new DtmApiRuntime(new FakeHost(failingGameDir), new ConfigMenuRegistry());
@@ -692,63 +454,50 @@ namespace DTMAPI.UnitTests
                     new FakePublishedFileId(failingWorkshopId),
                     failingWorkshopRoot,
                     () => throw new NullReferenceException("unit-native-info-not-ready"));
-                Assert(failingBridge.CaptureNativeWorkshopSubscriptions("unit-test-native-info-failure", failingManager, requireSteamInitialized: false),
+                Assert(failingBridge.CaptureNativeWorkshopSubscriptions(failingManager, requireSteamInitialized: false),
                     "Optional GetAllValidModInfos failure must not discard subscribed ID and exact install-root authority.");
-                failingRuntime.Start();
-                DiscoveredMod failingSelected = failingRuntime.CreateSnapshot().DiscoveredMods.Single(mod => mod.Manifest.UniqueID == failingUniqueId);
+                failingRuntime.Start(string.Empty);
+                DiscoveredMod failingSelected = failingRuntime.DiscoveredMods.Single(mod => mod.Manifest.UniqueID == failingUniqueId);
                 Assert(failingSelected.NativeSubscriptionVerified && failingSelected.OfficialEnabled,
                     "Verified subscription/root should retain the official enabled state when optional native-info enrichment fails.");
-                string failingPersisted = File.ReadAllText(AuthorSourceStateStore.GetWorkshopSnapshotPath(failingGameDir));
-                using JsonDocument persistedSnapshot = JsonDocument.Parse(failingPersisted);
-                JsonElement persistedSubscription = persistedSnapshot.RootElement.GetProperty("subscriptions").EnumerateArray()
-                    .Single(row => row.GetProperty("workshopId").GetString() == failingWorkshopId.ToString(CultureInfo.InvariantCulture));
-                Assert(persistedSnapshot.RootElement.GetProperty("available").GetBoolean() &&
-                    !persistedSubscription.GetProperty("nativeInfoAvailable").GetBoolean() &&
-                    persistedSubscription.GetProperty("installPath").GetString() == failingWorkshopRoot &&
-                    persistedSnapshot.RootElement.GetProperty("failure").GetString()!.Contains("GetAllValidModInfos enrichment failed", StringComparison.Ordinal),
-                    "Partial native-info failure evidence must persist an available required snapshot, exact root, nullable enablement and stage-qualified failure.");
-                failingRuntime.NotifyRuntimeShutdown("unit-native-info-failure");
+                failingRuntime.NotifyRuntimeShutdown();
 
                 WriteOfficialModInfos(failingPersistentRoot, new OfficialModInfoTestEntry("Workshop." + failingWorkshopId.ToString(CultureInfo.InvariantCulture), false, "Workshop"));
                 var disabledRuntime = new DtmApiRuntime(new FakeHost(failingGameDir), new ConfigMenuRegistry());
                 var disabledBridge = new DolocTownGameBridge(disabledRuntime);
-                Assert(disabledBridge.CaptureNativeWorkshopSubscriptions("unit-test-native-info-failure-disabled", failingManager, requireSteamInitialized: false),
+                Assert(disabledBridge.CaptureNativeWorkshopSubscriptions(failingManager, requireSteamInitialized: false),
                     "The required snapshot should remain capturable for an officially disabled row.");
-                disabledRuntime.Start();
-                DiscoveredMod disabledSelected = disabledRuntime.CreateSnapshot().DiscoveredMods.Single(mod => mod.Manifest.UniqueID == failingUniqueId);
+                disabledRuntime.Start(string.Empty);
+                DiscoveredMod disabledSelected = disabledRuntime.DiscoveredMods.Single(mod => mod.Manifest.UniqueID == failingUniqueId);
                 Assert(disabledSelected.NativeSubscriptionVerified && !disabledSelected.OfficialEnabled,
                     "Unknown optional native enablement must never be invented as true over an official disabled state.");
-                disabledRuntime.NotifyRuntimeShutdown("unit-native-info-failure-disabled");
+                disabledRuntime.NotifyRuntimeShutdown();
 
                 const ulong emptyWorkshopId = 3749000026UL;
                 string emptyGameDir = NewTempGameDir();
                 string emptyPersistentRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-persistent", Guid.NewGuid().ToString("N"));
-                string emptyAuthorRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-author-state", Guid.NewGuid().ToString("N"));
                 string emptyUniqueId = "Yuuka.DTMAPI.NativeInfoEmpty";
                 string emptyWorkshopRoot = Path.Combine(emptyGameDir, "steamapps", "workshop", "content", "2285550", emptyWorkshopId.ToString(CultureInfo.InvariantCulture));
                 WriteSourceAuthorityContentPack(emptyWorkshopRoot, emptyUniqueId, "Successful empty native-info snapshot");
                 Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", emptyPersistentRoot);
-                Environment.SetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT", emptyAuthorRoot);
                 WriteOfficialModInfos(emptyPersistentRoot, new OfficialModInfoTestEntry("Workshop." + emptyWorkshopId.ToString(CultureInfo.InvariantCulture), true, "Workshop"));
                 var emptyRuntime = new DtmApiRuntime(new FakeHost(emptyGameDir), new ConfigMenuRegistry());
                 var emptyBridge = new DolocTownGameBridge(emptyRuntime);
                 var emptyManager = new FakeNativeModManager(new FakePublishedFileId(emptyWorkshopId), emptyWorkshopRoot, () => new ArrayList());
-                Assert(emptyBridge.CaptureNativeWorkshopSubscriptions("unit-test-native-info-empty", emptyManager, requireSteamInitialized: false), "A successful empty native-info snapshot should retain required subscription authority.");
-                emptyRuntime.Start();
-                DiscoveredMod emptySelected = emptyRuntime.CreateSnapshot().DiscoveredMods.Single(mod => mod.Manifest.UniqueID == emptyUniqueId);
+                Assert(emptyBridge.CaptureNativeWorkshopSubscriptions(emptyManager, requireSteamInitialized: false), "A successful empty native-info snapshot should retain required subscription authority.");
+                emptyRuntime.Start(string.Empty);
+                DiscoveredMod emptySelected = emptyRuntime.DiscoveredMods.Single(mod => mod.Manifest.UniqueID == emptyUniqueId);
                 Assert(emptySelected.NativeSubscriptionVerified && !emptySelected.OfficialEnabled,
                     "A successful native-info call with no matching valid row must remain fail-closed instead of using the partial-failure fallback.");
-                emptyRuntime.NotifyRuntimeShutdown("unit-native-info-empty");
+                emptyRuntime.NotifyRuntimeShutdown();
 
                 const ulong nullRowWorkshopId = 3749000027UL;
                 string nullRowGameDir = NewTempGameDir();
                 string nullRowPersistentRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-persistent", Guid.NewGuid().ToString("N"));
-                string nullRowAuthorRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-author-state", Guid.NewGuid().ToString("N"));
                 string nullRowUniqueId = "Yuuka.DTMAPI.NativeInfoNullRow";
                 string nullRowWorkshopRoot = Path.Combine(nullRowGameDir, "steamapps", "workshop", "content", "2285550", nullRowWorkshopId.ToString(CultureInfo.InvariantCulture));
                 WriteSourceAuthorityContentPack(nullRowWorkshopRoot, nullRowUniqueId, "Null native-info row");
                 Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", nullRowPersistentRoot);
-                Environment.SetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT", nullRowAuthorRoot);
                 WriteOfficialModInfos(nullRowPersistentRoot, new OfficialModInfoTestEntry("Workshop." + nullRowWorkshopId.ToString(CultureInfo.InvariantCulture), false, "Workshop"));
                 var nullRowRuntime = new DtmApiRuntime(new FakeHost(nullRowGameDir), new ConfigMenuRegistry());
                 var nullRowBridge = new DolocTownGameBridge(nullRowRuntime);
@@ -760,21 +509,17 @@ namespace DTMAPI.UnitTests
                         null,
                         new FakeNativeModInfo("Workshop." + nullRowWorkshopId.ToString(CultureInfo.InvariantCulture), true, 23, nullRowWorkshopId, nullRowWorkshopRoot)
                     });
-                Assert(nullRowBridge.CaptureNativeWorkshopSubscriptions("unit-test-native-info-null-row", nullRowManager, requireSteamInitialized: false), "Null optional native-info rows should be skipped without poisoning later valid rows.");
-                nullRowRuntime.Start();
-                DiscoveredMod nullRowSelected = nullRowRuntime.CreateSnapshot().DiscoveredMods.Single(mod => mod.Manifest.UniqueID == nullRowUniqueId);
+                Assert(nullRowBridge.CaptureNativeWorkshopSubscriptions(nullRowManager, requireSteamInitialized: false), "Null optional native-info rows should be skipped without poisoning later valid rows.");
+                nullRowRuntime.Start(string.Empty);
+                DiscoveredMod nullRowSelected = nullRowRuntime.DiscoveredMods.Single(mod => mod.Manifest.UniqueID == nullRowUniqueId);
                 Assert(nullRowSelected.NativeSubscriptionVerified && nullRowSelected.OfficialEnabled,
                     "A later valid native row should supersede stale official disablement after a null row is skipped.");
-                string nullRowPersisted = File.ReadAllText(AuthorSourceStateStore.GetWorkshopSnapshotPath(nullRowGameDir));
-                Assert(nullRowPersisted.Contains("\"nativeInfoAvailable\":true", StringComparison.OrdinalIgnoreCase) &&
-                    nullRowPersisted.Contains("\"nativePriority\":23", StringComparison.OrdinalIgnoreCase),
-                    "Null-row handling must still persist the later valid native enablement and priority.");
-                nullRowRuntime.NotifyRuntimeShutdown("unit-native-info-null-row");
+                Assert(nullRowSelected.OfficialPriority == 23, "The later native row supplies the load order.");
+                nullRowRuntime.NotifyRuntimeShutdown();
             }
             finally
             {
                 Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", previousPersistentRoot);
-                Environment.SetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT", previousAuthorRoot);
             }
         }
 
@@ -782,18 +527,15 @@ namespace DTMAPI.UnitTests
         {
             string gameDir = NewTempGameDir();
             string persistentRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-persistent", Guid.NewGuid().ToString("N"));
-            string authorStateRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-author-state", Guid.NewGuid().ToString("N"));
             const string uniqueId = "Yuuka.DTMAPI.NativeSnapshot";
             const ulong workshopId = 3749000021UL;
             string workshopRoot = Path.Combine(gameDir, "steamapps", "workshop", "content", "2285550", workshopId.ToString(CultureInfo.InvariantCulture));
             WriteSourceAuthorityContentPack(workshopRoot, uniqueId, "Native snapshot source");
 
             string? previousPersistentRoot = Environment.GetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT");
-            string? previousAuthorRoot = Environment.GetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT");
             try
             {
                 Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", persistentRoot);
-                Environment.SetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT", authorStateRoot);
                 WriteOfficialModInfos(
                     persistentRoot,
                     new OfficialModInfoTestEntry("Workshop." + workshopId.ToString(CultureInfo.InvariantCulture), false, "Workshop"));
@@ -810,21 +552,16 @@ namespace DTMAPI.UnitTests
                         workshopId,
                         workshopRoot));
 
-                Assert(bridge.CaptureNativeWorkshopSubscriptions("unit-test-current-mod-manager", modManager, requireSteamInitialized: false), "GameBridge should capture a supplied current ModManager snapshot.");
-                runtime.Start();
-                DiscoveredMod selected = runtime.CreateSnapshot().DiscoveredMods.Single(mod => mod.Manifest.UniqueID == uniqueId);
+                Assert(bridge.CaptureNativeWorkshopSubscriptions(modManager, requireSteamInitialized: false), "GameBridge should capture a supplied current ModManager snapshot.");
+                runtime.Start(string.Empty);
+                DiscoveredMod selected = runtime.DiscoveredMods.Single(mod => mod.Manifest.UniqueID == uniqueId);
                 Assert(selected.Source == "Workshop" && selected.NativeSubscriptionVerified && selected.OfficialEnabled, "Current ModManager enabled state should supersede a stale disabled mod_infos.json row.");
 
-                string persisted = File.ReadAllText(AuthorSourceStateStore.GetWorkshopSnapshotPath(gameDir));
-                Assert(persisted.Contains("\"nativeInfoAvailable\":true", StringComparison.OrdinalIgnoreCase) &&
-                    persisted.Contains("\"nativeEnabled\":true", StringComparison.OrdinalIgnoreCase) &&
-                    persisted.Contains("\"nativePriority\":17", StringComparison.OrdinalIgnoreCase),
-                    "Persisted native source evidence should include valid-info availability, enablement and priority.");
+                Assert(selected.OfficialPriority == 17, "Current ModManager priority should supersede the saved value.");
             }
             finally
             {
                 Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", previousPersistentRoot);
-                Environment.SetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT", previousAuthorRoot);
             }
         }
 
@@ -832,23 +569,18 @@ namespace DTMAPI.UnitTests
         {
             string gameDir = NewTempGameDir();
             string persistentRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-persistent", Guid.NewGuid().ToString("N"));
-            string authorStateRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-author-state", Guid.NewGuid().ToString("N"));
             const string uniqueId = "Yuuka.DTMAPI.UninstalledWorkshop";
             const ulong workshopId = 3749000024UL;
             string rawWorkshopRoot = Path.Combine(gameDir, "steamapps", "workshop", "content", "2285550", workshopId.ToString(CultureInfo.InvariantCulture));
             WriteSourceAuthorityContentPack(rawWorkshopRoot, uniqueId, "Raw numeric Workshop directory");
 
             string? previousPersistentRoot = Environment.GetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT");
-            string? previousAuthorRoot = Environment.GetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT");
             try
             {
                 Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", persistentRoot);
-                Environment.SetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT", authorStateRoot);
                 WriteOfficialModInfos(
                     persistentRoot,
                     new OfficialModInfoTestEntry("Workshop." + workshopId.ToString(CultureInfo.InvariantCulture), true, "Workshop"));
-                string treeSha256 = AuthorFileTreeDigest.Compute(rawWorkshopRoot);
-                WriteAuthorSourceSelectionState(gameDir, uniqueId, "WorkshopValidation", rawWorkshopRoot, playerReproductionActive: false, expectedTreeSha256: treeSha256);
 
                 var runtime = new DtmApiRuntime(new FakeHost(gameDir), new ConfigMenuRegistry());
                 var bridge = new DolocTownGameBridge(runtime);
@@ -862,83 +594,14 @@ namespace DTMAPI.UnitTests
                         workshopId,
                         rootPath: string.Empty));
 
-                Assert(bridge.CaptureNativeWorkshopSubscriptions("unit-test-subscribed-no-installed-root", modManager, requireSteamInitialized: false), "The native snapshot should retain subscribed-known evidence even when no installed root is available.");
-                runtime.Start();
-                Assert(!runtime.DiscoveredMods.Any(mod => mod.Manifest.UniqueID == uniqueId), "A subscribed ID without a native installed root must not authorize a stale numeric Workshop directory in Workshop Validation mode.");
-                Assert(runtime.Diagnostics.GetWarnings().Any(warning =>
-                    warning.Details.Contains("原生订阅目录不可用", StringComparison.Ordinal) ||
-                    warning.Details.Contains("no native-subscribed installed source", StringComparison.OrdinalIgnoreCase)),
-                    "Missing native installed-root authority should be explicit in diagnostics.");
-                runtime.NotifyRuntimeShutdown("unit-subscribed-no-installed-root");
+                Assert(bridge.CaptureNativeWorkshopSubscriptions(modManager, requireSteamInitialized: false), "The native snapshot should retain subscribed-known evidence even when no installed root is available.");
+                runtime.Start(string.Empty);
+                Assert(!runtime.DiscoveredMods.Any(mod => mod.Manifest.UniqueID == uniqueId), "A subscribed ID without a native installed root must not authorize a stale numeric Workshop directory.");
+                runtime.NotifyRuntimeShutdown();
             }
             finally
             {
                 Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", previousPersistentRoot);
-                Environment.SetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT", previousAuthorRoot);
-            }
-        }
-
-        private static void WorkshopValidationUsesNativeSourceSelection()
-        {
-            string gameDir = NewTempGameDir();
-            string persistentRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-persistent", Guid.NewGuid().ToString("N"));
-            string authorStateRoot = Path.Combine(Path.GetTempPath(), "DTMAPI-tests-author-state", Guid.NewGuid().ToString("N"));
-            const string uniqueId = "DTMAPI.Tests.WorkshopValidation";
-            const ulong workshopId = 3749000022UL;
-            string workshopRoot = Path.Combine(gameDir, "steamapps", "workshop", "content", "2285550", workshopId.ToString(CultureInfo.InvariantCulture));
-            WriteSourceAuthorityContentPack(workshopRoot, uniqueId, "Workshop source");
-            const string localShadowFolder = "ValidationLocalShadow";
-            string localShadowPackage = Path.Combine(persistentRoot, "MODS", localShadowFolder);
-            string localShadowRoot = Path.Combine(localShadowPackage, "Content", "DTMAPI");
-            WriteSourceAuthorityContentPack(localShadowRoot, uniqueId, "Local duplicate");
-            File.WriteAllText(Path.Combine(localShadowPackage, "info.json"), "{ \"name\": \"Local duplicate\" }");
-
-            string? previousPersistentRoot = Environment.GetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT");
-            string? previousAuthorRoot = Environment.GetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT");
-            try
-            {
-                Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", persistentRoot);
-                Environment.SetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT", authorStateRoot);
-                WriteOfficialModInfos(
-                    persistentRoot,
-                    new OfficialModInfoTestEntry("Workshop." + workshopId.ToString(CultureInfo.InvariantCulture), true, "Workshop"),
-                    new OfficialModInfoTestEntry("Local." + localShadowFolder, true, "Local"));
-                WriteAuthorSourceSelectionState(
-                    gameDir,
-                    uniqueId,
-                    "WorkshopValidation",
-                    string.Empty,
-                    playerReproductionActive: false,
-                    expectedTreeSha256: string.Empty);
-
-                var runtime = new DtmApiRuntime(new FakeHost(gameDir), new ConfigMenuRegistry());
-                var bridge = new DolocTownGameBridge(runtime);
-                string officialId = "Workshop." + workshopId.ToString(CultureInfo.InvariantCulture);
-                var enabledModManager = new FakeNativeModManager(
-                    new FakePublishedFileId(workshopId),
-                    workshopRoot,
-                    new FakeNativeModInfo(officialId, enabled: true, priority: -1, workshopId, workshopRoot));
-                Assert(bridge.CaptureNativeWorkshopSubscriptions("unit-test-validation-startup", enabledModManager, requireSteamInitialized: false), "Workshop Validation should use the official subscription and installed-root snapshot.");
-                runtime.Start();
-                DiscoveredMod selected = runtime.DiscoveredMods.Single(mod => mod.Manifest.UniqueID == uniqueId);
-                Assert(selected.Source == "Workshop" && selected.NativeSubscriptionVerified && selected.OfficialEnabled && PathsEqualForTest(selected.RootPath, workshopRoot), "Retained Workshop Validation state should select the enabled native-installed source during ordinary startup.");
-                Assert(runtime.LoadedMods.Any(mod => mod.Manifest.UniqueID == uniqueId), "The selected native Workshop content package should load.");
-
-                var disabledModManager = new FakeNativeModManager(
-                    new FakePublishedFileId(workshopId),
-                    workshopRoot,
-                    new FakeNativeModInfo(officialId, enabled: false, priority: -1, workshopId, workshopRoot));
-                Assert(bridge.CaptureNativeWorkshopSubscriptions("unit-test-validation-disabled", disabledModManager, requireSteamInitialized: false), "The updated official state should capture native disablement.");
-                runtime.NotifyWorkshopModListChanged();
-                Assert(!runtime.DiscoveredMods.Any(mod => mod.Manifest.UniqueID == uniqueId), "Workshop Validation must reject the disabled Workshop source instead of selecting the Local duplicate.");
-                Assert(runtime.LoadedMods.Any(mod => mod.Manifest.UniqueID == uniqueId) && runtime.ModRegistry.IsLoaded(uniqueId), "Native disablement changes the next startup and preserves the admitted content package.");
-                Assert(runtime.CreateDiagnosticsSnapshot().Mods.Single(mod => mod.UniqueID == uniqueId).StatusCode == "restart-required", "A resident package removed from the next selection must remain visible with a restart requirement.");
-                runtime.NotifyRuntimeShutdown("unit-workshop-validation");
-            }
-            finally
-            {
-                Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", previousPersistentRoot);
-                Environment.SetEnvironmentVariable("DTMAPI_AUTHOR_STATE_ROOT", previousAuthorRoot);
             }
         }
 
@@ -953,20 +616,10 @@ namespace DTMAPI.UnitTests
                 callbacks.GetProperty(nameof(DolocTownHookCallbacks.Runtime))!.SetValue(null, runtime);
                 callbacks.GetProperty(nameof(DolocTownHookCallbacks.Bridge))!.SetValue(null, null);
 
-                MethodInfo safeResult = callbacks.GetMethod("SafeResult", BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(typeof(string));
-                MethodInfo safePrefix = callbacks.GetMethod("SafePrefix", BindingFlags.NonPublic | BindingFlags.Static)!;
-                MethodInfo safePostfix = callbacks.GetMethod("SafePostfix", BindingFlags.NonPublic | BindingFlags.Static)!;
-
-                string result = (string)safeResult.Invoke(null, new object[] { "Test.SafeResult", "fallback", new Func<string>(() => throw new InvalidOperationException("safe-result-boom")) })!;
-                bool prefix = (bool)safePrefix.Invoke(null, new object[] { "Test.SafePrefix", new Func<bool>(() => throw new InvalidOperationException("safe-prefix-boom")), true })!;
-                safePostfix.Invoke(null, new object[] { "Test.SafePostfix", new Action(() => throw new InvalidOperationException("safe-postfix-boom")) });
                 for (int i = 0; i < 6; i++)
-                    safePostfix.Invoke(null, new object[] { "Test.SafePostfix.Repeated", new Action(() => throw new InvalidOperationException("safe-postfix-repeat-boom")) });
-
-                Assert(result == "fallback", "SafeResult should return fallback when a hook callback throws.");
-                Assert(prefix, "SafePrefix should use the native-pass fallback when a hook callback throws.");
-                Assert(runtime.Diagnostics.GetErrors().Count(e => e.Owner == "DTMAPI.GameBridge.HookCallback") == 4, "Hook callback safe helpers should record one diagnostics error per failed operation.");
-                Assert(runtime.Diagnostics.GetErrors().Count(e => e.Message.Contains("Test.SafePostfix.Repeated", StringComparison.Ordinal)) == 1, "Repeated hook callback failures should be throttled in diagnostics.");
+                    DolocTownHookCallbacks.ModUiStateCloseTransactionPostfix(new object());
+                Assert(runtime.Diagnostics.GetErrors().Count(e => e.Owner == "DTMAPI.GameBridge") == 1,
+                    "Repeated failures of the same game callback produce one diagnostic.");
             }
             finally
             {
@@ -1026,142 +679,40 @@ namespace DTMAPI.UnitTests
             }
         }
 
-        private static void GameBridgeFeatureFailureThrottleRecordsOneDiagnosticsErrorButKeepsFailureCount()
+        private static void GameBridgeFeatureFailureIsRecordedWithoutStoppingOtherFeatures()
         {
             string? previousRoot = UseTempPersistentRoot();
             try
             {
-                string dir = NewTempGameDir();
-                var runtime = new DtmApiRuntime(new FakeHost(dir), new ConfigMenuRegistry());
+                var runtime = new DtmApiRuntime(new FakeHost(NewTempGameDir()), new ConfigMenuRegistry());
                 var bridge = new DolocTownGameBridge(runtime);
-                MethodInfo recordFailure = typeof(DolocTownGameBridge).GetMethod("RecordGameBridgeFeatureDispatchFailure", BindingFlags.NonPublic | BindingFlags.Instance)
-                    ?? throw new InvalidOperationException("Feature failure throttle helper should exist.");
-                MethodInfo publishStatus = typeof(DolocTownGameBridge)
-                    .GetMethods(BindingFlags.NonPublic | BindingFlags.Instance)
-                    .Single(m => m.Name == "PublishGameBridgeFeatureStatusIfNeeded" && m.GetParameters().Length == 5);
-                MethodInfo formatStatus = typeof(DolocTownGameBridge).GetMethod("FormatGameBridgeFeatureStatus", BindingFlags.NonPublic | BindingFlags.Static)
-                    ?? throw new InvalidOperationException("Feature status formatter should exist.");
-
-                for (int i = 0; i < 6; i++)
+                var failing = new ItemDisplayNameFeature(runtime);
+                var other = new ItemDisplayNameFeature(runtime);
+                var features = (List<IGameBridgeFeature>)typeof(DolocTownGameBridge).GetField("features", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(bridge)!;
+                features.Clear();
+                features.Add(failing);
+                features.Add(other);
+                MethodInfo dispatchAll = typeof(DolocTownGameBridge).GetMethod("DispatchGameBridgeFeatures", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                var reached = new List<IGameBridgeFeature>();
+                Action<IGameBridgeFeature> action = feature =>
                 {
-                    object?[] args = new object?[] { "UnitFeature", "Update", new InvalidOperationException("feature-update-boom"), null };
-                    object dispatchStatus = recordFailure.Invoke(bridge, args) ?? throw new InvalidOperationException("Feature status should be returned.");
-                    object publication = args[3] ?? throw new InvalidOperationException("Feature failure publication should be returned.");
-                    PropertyInfo shouldPublishHookStatusProperty = publication.GetType().GetProperty("ShouldPublishHookStatus", BindingFlags.NonPublic | BindingFlags.Instance)
-                        ?? throw new InvalidOperationException("Feature failure publication should expose hook-status publication decision.");
-                    bool shouldPublishHookStatus = (bool)shouldPublishHookStatusProperty.GetValue(publication)!;
-                    string details = "Update failed: InvalidOperationException: feature-update-boom. " + (string)formatStatus.Invoke(null, new[] { dispatchStatus })!;
-                    publishStatus.Invoke(bridge, new object[] { dispatchStatus, "failed", "Update", details, shouldPublishHookStatus });
-                }
+                    if (feature == failing) throw new InvalidOperationException("feature-registration-boom");
+                    reached.Add(feature);
+                };
 
-                Assert(runtime.Diagnostics.GetErrors().Count(e => e.Owner == "DTMAPI.GameBridge.Feature.UnitFeature") == 1, "Repeated feature-host failures for the same operation should record only the first diagnostics error.");
+                for (int i = 0; i < 2; i++)
+                    dispatchAll.Invoke(bridge, new object[] { "RegisterApis", action });
 
-                FieldInfo featureStatusesField = typeof(DolocTownGameBridge).GetField("featureStatuses", BindingFlags.NonPublic | BindingFlags.Instance)
-                    ?? throw new InvalidOperationException("Feature status dictionary should exist.");
-                var featureStatuses = (IDictionary)featureStatusesField.GetValue(bridge)!;
-                object status = featureStatuses["UnitFeature"] ?? throw new InvalidOperationException("Feature status should be recorded.");
-                PropertyInfo failureCountProperty = status.GetType().GetProperty("FailureCount", BindingFlags.NonPublic | BindingFlags.Instance)
-                    ?? throw new InvalidOperationException("Feature status failure count should be readable.");
-                PropertyInfo lastErrorProperty = status.GetType().GetProperty("LastError", BindingFlags.NonPublic | BindingFlags.Instance)
-                    ?? throw new InvalidOperationException("Feature status last error should be readable.");
-
-                Assert((int)failureCountProperty.GetValue(status)! == 6, "Feature status failure count should still grow for repeated failures.");
-                Assert(((string)lastErrorProperty.GetValue(status)!).Contains("feature-update-boom"), "Feature status should keep the latest error text.");
-                IDtmFeatureStatusInfo diagnosticStatus = runtime.Diagnostics.GetFeatureStatuses().Single(s => s.FeatureId == "UnitFeature");
-                Assert(diagnosticStatus.FailureCount == 6, "Diagnostics feature snapshot should keep the latest failure count even when hook-status publication is throttled.");
-                Assert(diagnosticStatus.LastError.Contains("feature-update-boom"), "Diagnostics feature snapshot should keep the latest error text.");
-                IHookStatusInfo hookStatus = runtime.Diagnostics.GetHookStatuses().Single(s => s.HookId == "Feature.UnitFeature");
-                Assert(hookStatus.Details.Contains("failureCount=3"), "Published hook status should stop at the last allowed short-warning publication.");
-                Assert(hookStatus.Details.Contains("consecutiveFailureCount=3"), "Published hook status should expose the consecutive failure count from the last allowed short-warning publication.");
-                Assert(!hookStatus.Details.Contains("failureCount=6"), "Suppressed repeated failures should not rewrite the hook status details every time failureCount changes.");
+                Assert(reached.Count == 2 && reached.All(feature => feature == other),
+                    "A failing built-in feature must not stop the next feature from running.");
+                DtmErrorInfo[] errors = runtime.Diagnostics.GetErrors().Where(e => e.Owner == "DTMAPI.GameBridge.Feature." + failing.Id).ToArray();
+                Assert(errors.Length == 1 && errors[0].Details.Contains("feature-registration-boom", StringComparison.Ordinal),
+                    "Repeated feature failures retain the first exception.");
             }
             finally
             {
                 RestorePersistentRoot(previousRoot);
             }
-        }
-
-        private static void GameBridgeFeatureFailureRecoveryStartsNewDiagnosticsEpisodeAfterStableSuccess()
-        {
-            string? previousRoot = UseTempPersistentRoot();
-            try
-            {
-                string dir = NewTempGameDir();
-                var runtime = new DtmApiRuntime(new FakeHost(dir), new ConfigMenuRegistry());
-                var bridge = new DolocTownGameBridge(runtime);
-                MethodInfo recordFailure = typeof(DolocTownGameBridge).GetMethod("RecordGameBridgeFeatureDispatchFailure", BindingFlags.NonPublic | BindingFlags.Instance)
-                    ?? throw new InvalidOperationException("Feature failure throttle helper should exist.");
-                MethodInfo recordSuccess = typeof(DolocTownGameBridge).GetMethod("RecordGameBridgeFeatureSuccess", BindingFlags.NonPublic | BindingFlags.Instance)
-                    ?? throw new InvalidOperationException("Feature success helper should exist.");
-                MethodInfo publishStatus = typeof(DolocTownGameBridge)
-                    .GetMethods(BindingFlags.NonPublic | BindingFlags.Instance)
-                    .Single(m => m.Name == "PublishGameBridgeFeatureStatusIfNeeded" && m.GetParameters().Length == 5);
-                MethodInfo formatStatus = typeof(DolocTownGameBridge).GetMethod("FormatGameBridgeFeatureStatus", BindingFlags.NonPublic | BindingFlags.Static)
-                    ?? throw new InvalidOperationException("Feature status formatter should exist.");
-
-                void PublishFailure(string message)
-                {
-                    object?[] args = new object?[] { "UnitFeature", "Update", new InvalidOperationException(message), null };
-                    object dispatchStatus = recordFailure.Invoke(bridge, args) ?? throw new InvalidOperationException("Feature status should be returned.");
-                    object publication = args[3] ?? throw new InvalidOperationException("Feature failure publication should be returned.");
-                    PropertyInfo shouldPublishHookStatusProperty = publication.GetType().GetProperty("ShouldPublishHookStatus", BindingFlags.NonPublic | BindingFlags.Instance)
-                        ?? throw new InvalidOperationException("Feature failure publication should expose hook-status publication decision.");
-                    bool shouldPublishHookStatus = (bool)shouldPublishHookStatusProperty.GetValue(publication)!;
-                    string details = "Update failed: InvalidOperationException: " + message + ". " + (string)formatStatus.Invoke(null, new[] { dispatchStatus })!;
-                    publishStatus.Invoke(bridge, new object[] { dispatchStatus, "failed", "Update", details, shouldPublishHookStatus });
-                }
-
-                void PublishSuccess()
-                {
-                    object dispatchStatus = recordSuccess.Invoke(bridge, new object[] { "UnitFeature", "Update" })
-                        ?? throw new InvalidOperationException("Feature status should be returned.");
-                    string details = "Update recovered. " + (string)formatStatus.Invoke(null, new[] { dispatchStatus })!;
-                    publishStatus.Invoke(bridge, new object[] { dispatchStatus, "ready", "Update", details, false });
-                }
-
-                for (int i = 0; i < 6; i++)
-                    PublishFailure("feature-update-boom");
-                Assert(runtime.Diagnostics.GetErrors().Count(e => e.Owner == "DTMAPI.GameBridge.Feature.UnitFeature") == 1, "The initial repeated failure episode should record one diagnostics error.");
-
-                for (int i = 0; i < 3; i++)
-                    PublishSuccess();
-
-                IDtmFeatureStatusInfo recoveredStatus = runtime.Diagnostics.GetFeatureStatuses().Single(s => s.FeatureId == "UnitFeature");
-                Assert(recoveredStatus.Success, "Recovered feature status should report success after stable successes.");
-                Assert(recoveredStatus.FailureCount == 6, "Recovered feature status should preserve cumulative failure count.");
-                Assert(recoveredStatus.Details.Contains("consecutiveFailureCount=0"), "Recovered feature status should reset the consecutive failure count.");
-                Assert(recoveredStatus.Details.Contains("lastRecoveredAt=") && !recoveredStatus.Details.Contains("lastRecoveredAt=none"), "Recovered feature status should record the recovery timestamp.");
-
-                PublishFailure("feature-update-boom-after-recovery");
-
-                Assert(runtime.Diagnostics.GetErrors().Count(e => e.Owner == "DTMAPI.GameBridge.Feature.UnitFeature") == 2, "A new failure after stable recovery should start a fresh diagnostics episode.");
-                IDtmFeatureStatusInfo failedAgainStatus = runtime.Diagnostics.GetFeatureStatuses().Single(s => s.FeatureId == "UnitFeature");
-                Assert(failedAgainStatus.FailureCount == 7, "FailureCount should remain cumulative across recovery episodes.");
-                Assert(failedAgainStatus.Details.Contains("consecutiveFailureCount=1"), "A new episode should start with one consecutive failure.");
-                Assert(failedAgainStatus.LastError.Contains("feature-update-boom-after-recovery"), "Diagnostics feature status should keep the newest post-recovery error.");
-            }
-            finally
-            {
-                RestorePersistentRoot(previousRoot);
-            }
-        }
-
-        private static void GameBridgeFeatureExceptionSummaryUnwrapsTargetInvocation()
-        {
-            MethodInfo formatSummary = typeof(DolocTownGameBridge).GetMethod("FormatGameBridgeExceptionSummary", BindingFlags.NonPublic | BindingFlags.Static)
-                ?? throw new InvalidOperationException("Feature exception summary helper should exist.");
-            MethodInfo formatDetails = typeof(DolocTownGameBridge).GetMethod("FormatGameBridgeExceptionDetails", BindingFlags.NonPublic | BindingFlags.Static)
-                ?? throw new InvalidOperationException("Feature exception details helper should exist.");
-
-            var root = new InvalidOperationException("animal clone missing");
-            var wrapped = new TargetInvocationException("outer reflection call", new TargetInvocationException("inner reflection call", root));
-            string summary = (string)(formatSummary.Invoke(null, new object[] { wrapped }) ?? string.Empty);
-            string details = (string)(formatDetails.Invoke(null, new object[] { wrapped }) ?? string.Empty);
-
-            Assert(summary.StartsWith("InvalidOperationException: animal clone missing", StringComparison.Ordinal), "Feature exception summaries should start with the unwrapped root cause.");
-            Assert(summary.Contains("outer TargetInvocationException", StringComparison.Ordinal), "Feature exception summaries should keep the outer reflection wrapper as context.");
-            Assert(details.Contains("RootCause: System.InvalidOperationException: animal clone missing", StringComparison.Ordinal), "Feature exception details should put the root cause before wrapper stack traces.");
-            Assert(details.Contains("OuterException: System.Reflection.TargetInvocationException", StringComparison.Ordinal), "Feature exception details should still include the reflection wrapper.");
         }
 
         private static void HarmonyTargetSignatureSelectsExactOverload()

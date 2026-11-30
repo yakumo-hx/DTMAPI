@@ -21,11 +21,9 @@
     <Compile Include="..\Shared\PackageSemanticVersion.cs" Link="Authoring\PackageSemanticVersion.cs" />
     <Compile Include="..\Shared\PackageDependencyContract.cs" Link="Authoring\PackageDependencyContract.cs" />
     <Compile Include="../Shared/PackageDocumentFacts.cs" Link="Authoring/PackageDocumentFacts.cs" />
-    <Compile Include="..\Shared\ContentPackBinding.cs" Link="Authoring\ContentPackBinding.cs" />
     <Compile Include="..\Shared\StrictJson.cs" Link="Authoring\StrictJson.cs" />
     <Compile Include="..\Shared\PackageDependencyPlanner.cs" Link="Authoring\PackageDependencyPlanner.cs" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="../Shared/AuthorTreeDigest.cs" Link="AuthorTreeDigest.cs" />
   </ItemGroup>
 </Project>

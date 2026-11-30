@@ -1,3 +1,4 @@
+using DTMAPI.Abstractions.Internal;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -14,7 +15,7 @@ internal static class E21Checks
     {
         using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "PackData/content.json")));
         var input = AudioContentReader.Parse(document.RootElement.GetProperty("audio").GetRawText());
-        var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), _ => { });
+        var driver = new Fake(); using var engine = AudioTestEngine.Create(driver);
         using var registration = engine.Register("Animal.Fixture", 1, input, path => new FileSource(Path.Combine(root, path)), () => { });
         engine.Tick(true);
         check(registration.GetSnapshot().State == AudioPreparationState.Ready && input.Events.All(e => e.Route == AudioRoute.NativeAnimal), "Animal fixture prepares through common Audio with its native route.");
@@ -22,6 +23,7 @@ internal static class E21Checks
         {
             string native = row.GetProperty("nativeEvent").GetString()!;
             using var nomination = NativeReplacementScope.Enter(registration.GetSound(row.GetProperty("sound").GetString()!), "Animal.Fixture", native, 0);
+            check(!engine.TryReplace(native + "_TYPO", 1000, out _), "A mismatched animal event leaves the game sound in place.");
             check(engine.TryReplace(native, 1000, out _), "A matched domain nomination reaches the admitted native Post.");
         }
     }
@@ -29,8 +31,8 @@ internal static class E21Checks
     {
         internal FileSource(string path) { Key = path; }
         public string Key { get; }
-        public OwnerDataResult<long> GetLength() => new(OwnerDataStatus.Found, new FileInfo(Key).Length);
-        public OwnerDataResult<byte[]> ReadBytes(int maximumBytes) => new(OwnerDataStatus.Found, File.ReadAllBytes(Key));
+        public PackageFileResult<long> GetLength() => new(PackageFileStatus.Found, new FileInfo(Key).Length);
+        public PackageFileResult<byte[]> ReadBytes(int maximumBytes) => new(PackageFileStatus.Found, File.ReadAllBytes(Key));
     }
     internal static void Run(Action<bool, string> check, Action<Action, string> throws, Func<byte[]> wav)
     {
@@ -38,7 +40,7 @@ internal static class E21Checks
             Resources = new[] { new AudioResource { Key = "r", Path = "r.wav" } },
             Events = new[] { new AudioEvent { Key = "same", Resource = "r", ReplaceNativeEvent = native, Route = AudioRoute.NativeAnimal } }
         };
-        var driver = new Fake(); using var engine = new AudioEngine(driver, new HashSet<uint>(), _ => { });
+        var driver = new Fake(); using var engine = AudioTestEngine.Create(driver);
         var first = engine.Register("Owner", 2, Input(), _ => new Source(wav()), () => { });
         var second = engine.Register("Owner", 2, Input(), _ => new Source(wav()), () => { });
         engine.Tick(true);

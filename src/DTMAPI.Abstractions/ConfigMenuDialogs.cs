@@ -5,7 +5,6 @@ using System.Linq;
 namespace DTMAPI.Abstractions
 {
     /// <summary>Optional capability on IDtmConfigMenuApi. Declare immediately after adding a value option at startup.</summary>
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.7.5")]
     public interface IDtmConfigMenuRestartApi
     {
         /// <summary>Captures this option's startup value. Successful saves join the platform's combined close-menu reminder.</summary>
@@ -13,14 +12,12 @@ namespace DTMAPI.Abstractions
     }
 
     /// <summary>Optional capability on IDtmConfigMenuApi. Calls are runtime-thread-only and owner-bound.</summary>
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.7.5")]
     public interface IDtmConfigMenuDialogsApi
     {
         /// <summary>Returns false when another dialog/menu owns the surface or no native menu can host it.</summary>
         bool TryShowDialog(IManifest mod, DtmConfigDialog dialog, Action<string> onSelected, out IConfigMenuDialogSession? session);
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.7.5")]
     public sealed class DtmConfigDialog
     {
         public DtmConfigDialog(string title, string message, IReadOnlyList<DtmConfigDialogButton> buttons, string cancelButtonId, string? defaultButtonId = null, DtmConfigDialogSize? size = null)
@@ -48,7 +45,6 @@ namespace DTMAPI.Abstractions
     }
 
     /// <summary>Logical UI units before viewport scaling. Oversized dialogs fit the current screen.</summary>
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.7.5")]
     public sealed class DtmConfigDialogSize
     {
         public DtmConfigDialogSize(int width, int height)
@@ -61,7 +57,6 @@ namespace DTMAPI.Abstractions
         public int Height { get; }
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.7.5")]
     public sealed class DtmConfigDialogButton
     {
         public DtmConfigDialogButton(string id, string label, bool enabled = true)
@@ -74,7 +69,6 @@ namespace DTMAPI.Abstractions
         public bool Enabled { get; }
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.7.5")]
     public interface IConfigMenuDialogSession : IDisposable
     {
         bool IsOpen { get; }

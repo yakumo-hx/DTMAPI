@@ -85,7 +85,7 @@ namespace DTMAPI.Modules.Animals
                     ?? throw new MissingFieldException(machine.FullName, "states");
                 Patch(create, nameof(DefaultAi));
             }
-            catch (Exception ex) { Warn("AI initialization", ex); }
+            catch (Exception ex) { Warn("AI 初始化", ex); }
         }
         private static void DefaultAi(Animal __1, AnimalAI __result)
         {
@@ -110,7 +110,7 @@ namespace DTMAPI.Modules.Animals
             catch (Exception ex)
             {
                 module.context.Monitor.LogOnce("Animals.DefaultAi." + __1.protoName + "." + schedule,
-                    "Animals AI default state (" + schedule + "): " + ex.GetBaseException().Message, LogLevel.Warn);
+                    "设置动物 " + __1.protoName + " 的默认行为失败：" + schedule + "。" + ex, LogLevel.Warn);
             }
         }
         private (Definitions Batch, AnimalDefinition Row)? FindSpecies(string species)
@@ -132,7 +132,7 @@ namespace DTMAPI.Modules.Animals
                     bool child = row.ChildAnimatorKey.Length != 0 && string.Equals(row.ChildAnimatorKey, __0, StringComparison.OrdinalIgnoreCase);
                     if (!child && (row.AdultAnimatorKey.Length == 0 || !string.Equals(row.AdultAnimatorKey, __0, StringComparison.OrdinalIgnoreCase))) continue;
                     try { batch.Guard(); __1 = batch.Controller(row, child)!; __result = __1 != null; return false; }
-                    catch (Exception ex) { module.Warn("Animator", ex); return true; }
+                    catch (Exception ex) { module.Warn("Animator " + row.SpeciesId, ex); return true; }
                 }
             }
             return true;
@@ -153,7 +153,7 @@ namespace DTMAPI.Modules.Animals
                 module.spriteContexts.Remove(handler);
                 module.spriteContexts.Add(handler, new SpriteContext(entry.Value.Batch, entry.Value.Row));
             }
-            catch (Exception ex) { module.Warn("Sprite context", ex); }
+            catch (Exception ex) { module.Warn("选择动物贴图 " + entry.Value.Row.SpeciesId, ex); }
         }
         private static void RecycleRenderer(Component __instance)
         {
@@ -179,7 +179,7 @@ namespace DTMAPI.Modules.Animals
             }
             catch (Exception ex) { module.Warn("PNG " + mapped, ex); }
         }
-        private void Warn(string operation, Exception error) => context.Monitor.Log("Animals " + operation + ": " + error.GetBaseException().Message, LogLevel.Warn);
+        private void Warn(string operation, Exception error) => context.Monitor.LogOnce(operation, "动物 " + operation + " 失败：" + error, LogLevel.Warn);
         private void RemoveDefinitions(Definitions registration)
         {
             registration.Closed = true;

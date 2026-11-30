@@ -19,17 +19,12 @@ namespace DTMAPI.DebugConsoleHarmonyOwnerFixture
             try
             {
                 _ = typeof(DolocTown.AgentControllerState);
-                if (args.Contains("--owner-boundary-diagnostic"))
-                {
-                    OwnerBoundaryDiagnostic();
-                    return 0;
-                }
-                ProductOwnsAndReleasesPatches();
+
+                MovementMultiplierOnlyAffectsPlayer();
                 PlatformPatcherCallsHarmonyDirectly();
                 PlatformCleanupUsesPatchAssemblies();
                 PlatformCleanupPreservesReentrantContributions();
                 SessionModesRespectNativeOwners();
-                OwnerBoundaryDiagnostic();
                 Console.WriteLine(
                     "DebugConsoleHarmonyOwnerFixture: OK");
                 return 0;
@@ -43,17 +38,10 @@ namespace DTMAPI.DebugConsoleHarmonyOwnerFixture
         }
 
         private static void
-            ProductOwnsAndReleasesPatches()
+            MovementMultiplierOnlyAffectsPlayer()
         {
             CleanupAll();
-            MethodInfo sharedTarget = typeof(DolocTown.AgentControllerState).GetMethods().Single(method => method.Name == "UseTool");
-            MethodInfo foreignPatch = typeof(Program).GetMethod(nameof(ForeignPrefix), BindingFlags.Static | BindingFlags.NonPublic)!;
-            new Harmony(ProductOwner).Patch(sharedTarget, prefix: new HarmonyMethod(foreignPatch));
-            var product = new DebugConsoleHookInstaller();
-            product.InstallAtomically();
-            Assert(
-                product.InstalledPatchCount == 12 && CountOwner(ProductOwner) == 13,
-                "The product installs twelve actual patches even when another method uses the same Harmony ID.");
+            DebugConsoleHookInstaller.Install(DTMAPI.Abstractions.NullMonitor.Instance);
             var player = new DolocTown.BodyController
             {
                 NativeMoveSpeed = 10f,
@@ -65,7 +53,7 @@ namespace DTMAPI.DebugConsoleHarmonyOwnerFixture
                 MoveScaler = 0.8f
             };
             DolocAPI.agent = player;
-            DebugConsoleMovementHooks.SetMultiplier(player, 2d);
+            ConsoleModes.Speed = 2;
             Assert(
                 Math.Abs(player.MoveSpeed - 20f) < 0.0001f &&
                 Math.Abs(npc.MoveSpeed - 7f) < 0.0001f &&
@@ -75,19 +63,13 @@ namespace DTMAPI.DebugConsoleHarmonyOwnerFixture
             Assert(
                 Math.Abs(player.MoveSpeed - 25f) < 0.0001f,
                 "Product multiplier must compose with a later native/Buff speed change.");
-            DebugConsoleMovementHooks.Reset();
+            ConsoleModes.Reset();
             Assert(
                 Math.Abs(player.MoveSpeed - 12.5f) < 0.0001f &&
                 Math.Abs(player.MoveScaler - 0.35f) < 0.0001f,
                 "Product movement reset must remove only its final-speed factor.");
-            product.Unpatch();
-            Assert(
-                product.InstalledPatchCount == 0 && CountOwner(ProductOwner) == 1 && Harmony.GetPatchInfo(sharedTarget)!.Prefixes.Any(patch => patch.PatchMethod == foreignPatch),
-                "Product cleanup releases its own twelve methods and preserves the other contribution sharing its ID.");
-            new Harmony(ProductOwner).Unpatch(sharedTarget, foreignPatch);
+            Cleanup(ProductOwner);
         }
-
-        private static void ForeignPrefix() { }
 
         private static DtmApiRuntime CreateRuntime()
         {
@@ -109,32 +91,12 @@ namespace DTMAPI.DebugConsoleHarmonyOwnerFixture
             return (DtmApiRuntime)constructor.Invoke(new object[] { new FakeHost(root), new ConfigMenuRegistry(), CreatePatchCleanup() });
         }
 
-        private static int CountOwner(string owner)
-        {
-            return Harmony.GetAllPatchedMethods().Sum(target =>
-            {
-                Patches? patches =
-                    Harmony.GetPatchInfo(target);
-                if (patches == null)
-                    return 0;
-                return patches.Prefixes.Count(
-                           patch => patch.owner == owner) +
-                    patches.Postfixes.Count(
-                           patch => patch.owner == owner) +
-                    patches.Transpilers.Count(
-                           patch => patch.owner == owner) +
-                    patches.Finalizers.Count(
-                           patch => patch.owner == owner);
-            });
-        }
-
         private static void CleanupAll()
         {
             Cleanup(ProductOwner);
-            DebugConsoleInputGate.Reset();
-            DebugConsoleMovementHooks.Reset();
-            DebugConsoleMovementHooks.SessionIsCurrent = null;
-            DebugConsoleModeHooks.Reset();
+            DebugConsoleInputGate.ModalOpen = DebugConsoleInputGate.NativeInputDrainActive = false;
+            ConsoleModes.Reset();
+            ConsoleModes.BeforeLoad = null;
         }
 
         private static void Cleanup(string owner) =>
@@ -146,22 +108,6 @@ namespace DTMAPI.DebugConsoleHarmonyOwnerFixture
         {
             if (!condition)
                 throw new InvalidOperationException(message);
-        }
-
-        private static void AssertThrows<TException>(
-            Action action,
-            string message)
-            where TException : Exception
-        {
-            try
-            {
-                action();
-            }
-            catch (TException)
-            {
-                return;
-            }
-            throw new InvalidOperationException(message);
         }
 
         private sealed class FakeHost : IRuntimeHost

@@ -48,7 +48,7 @@ namespace DTMAPI.UnitTests
                     fixture.Native();
                     fixture.PlayerLoop();
                     fixture.AssertProgress(3);
-                    Assert(fixture.Releases == 1, "The release is delivered once to the original press recipient.");
+                    Assert(!fixture.Held, "The release is delivered once to the original press recipient.");
                 }
             }
             finally { RestorePersistentRoot(previousRoot); }
@@ -68,13 +68,13 @@ namespace DTMAPI.UnitTests
                 fixture.PlayerLoop();
                 fixture.PlayerLoop();
                 fixture.AssertProgress(1);
-                Assert(fixture.Releases == 0, "The frame after native progress must leave input untouched for the native callback.");
+                Assert(fixture.Held, "The frame after native progress must leave input untouched for the native callback.");
 
                 fixture.Frame(202, released: true);
                 fixture.PlayerLoop();
                 fixture.PlayerLoop();
                 fixture.AssertProgress(2);
-                Assert(fixture.Releases == 1, "PlayerLoop resumes on the next frame without native progress and settles the held input.");
+                Assert(!fixture.Held, "PlayerLoop resumes on the next frame without native progress and settles the held input.");
 
                 fixture.Frame(203, down: true, pressed: true);
                 fixture.PlayerLoop();
@@ -92,18 +92,18 @@ namespace DTMAPI.UnitTests
                 using var fixture = new BootstrapFrameFixture();
                 fixture.Frame(300, down: true, pressed: true);
                 fixture.PlayerLoop();
-                fixture.Reinstall("SaveLoaded");
+                fixture.Reinstall();
                 fixture.PlayerLoop();
                 fixture.Native();
                 fixture.AssertProgress(1);
 
                 fixture.Frame(301, down: true);
                 fixture.PlayerLoop();
-                fixture.Reinstall("ReturnedToTitle");
+                fixture.Reinstall();
                 fixture.PlayerLoop();
                 fixture.AssertProgress(1);
                 fixture.Native();
-                fixture.Reinstall("LoadGameReturned:1:True");
+                fixture.Reinstall();
                 fixture.PlayerLoop();
                 fixture.Native();
                 fixture.AssertProgress(2);
@@ -114,7 +114,7 @@ namespace DTMAPI.UnitTests
                 fixture.Frame(303, released: true);
                 fixture.PlayerLoop();
                 fixture.AssertProgress(3);
-                Assert(fixture.Presses == 1 && fixture.Releases == 1, "Reinstallation must preserve the physical input cycle across both drivers.");
+                Assert(fixture.Presses == 1 && !fixture.Held, "Reinstallation must preserve the physical input cycle across both drivers.");
 
                 fixture.Plugin.OnApplicationQuit();
                 fixture.Frame(304);
@@ -144,17 +144,16 @@ namespace DTMAPI.UnitTests
             public BootstrapPlugin Plugin { get; }
             public int Ticks { get; private set; }
             public int Presses { get; private set; }
-            public int Releases { get; private set; }
+            public bool Held => runtime.Input.IsKeybindDown("probe");
 
             public BootstrapFrameFixture()
             {
                 runtime = new DtmApiRuntime(new FakeHost(NewTempGameDir()), new ConfigMenuRegistry());
-                runtime.Start();
+                runtime.Start(string.Empty);
                 const string owner = "DTMAPI.Tests.FrameDriver";
                 IEventsHelper events = CreateEventsProxy(runtime, owner);
                 events.GameLoop.UpdateTicked += (_, _) => Ticks++;
-                events.Input.ButtonPressed += (_, _) => Presses++;
-                events.Input.ButtonReleased += (_, _) => Releases++;
+                events.Input.KeybindPressed += (_, _) => Presses++;
                 runtime.Input.CreateOwnerBound(owner).RegisterKeybind("probe", Button, DtmInputScope.Always);
                 Plugin = new BootstrapPlugin();
                 SetPrivateField(Plugin, "runtime", runtime);
@@ -183,7 +182,7 @@ namespace DTMAPI.UnitTests
 
             public void Native() => Invoke("OnNativeGameFrame");
             public void PlayerLoop() => Invoke("OnPlayerLoopUpdate");
-            public void Reinstall(string reason) => Invoke("ReinstallPlayerLoopFrameDriver", reason);
+            public void Reinstall() => Invoke("ReinstallPlayerLoopFrameDriver");
 
             private void Invoke(string method, params object[] arguments) =>
                 typeof(BootstrapPlugin).GetMethod(method, PrivateInstance)!.Invoke(Plugin, arguments);

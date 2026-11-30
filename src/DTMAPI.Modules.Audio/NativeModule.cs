@@ -40,10 +40,10 @@ namespace DTMAPI.Modules.Audio
             this.authorizePatches = host.AuthorizePatches;
             context = host.Runtime;
             scheduler = host.Scheduler;
-            driver = new NativeSoundBackend(Log);
-            engine = new AudioEngine(driver, NativeSoundBackend.ReservedIds(), Log);
-            music = new MusicRequests(Log);
-            waitingMusic = new WaitingMusic(music, Log);
+            driver = new NativeSoundBackend();
+            engine = new AudioEngine(driver, NativeSoundBackend.ReservedIds(), host.ReportErrorOnce, WarnOnce);
+            music = new MusicRequests();
+            waitingMusic = new WaitingMusic(music);
             current = this;
             try
             {
@@ -69,7 +69,7 @@ namespace DTMAPI.Modules.Audio
                 update?.TryCancel(); update = null;
                 contextSubscription?.Dispose(); contextSubscription = null;
                 demanded = false; musicHooks = false;
-                Log("Idle; tick=0; media=0; voices=0"); return;
+                return;
             }
             demanded = true;
             try
@@ -82,7 +82,6 @@ namespace DTMAPI.Modules.Audio
                 });
                 contextSubscription = context.Subscribe(OnContext);
                 QueueTick();
-                Log("Activated; hook=InternalPostSoundEvent; input=PCM16");
             }
             catch { SetDemand(false); throw; }
         }
@@ -97,7 +96,7 @@ namespace DTMAPI.Modules.Audio
         }
         public void ConfigureStreaming(string cacheDirectory) { RequireThread(); engine.ConfigureStreaming(cacheDirectory); }
         public void ConfigureDecoder(string executable) { RequireThread(); engine.ConfigureDecoder(executable); }
-        private void Log(string message) => host.Monitor.Log("Audio " + message);
+        private void WarnOnce(string key, string message) => host.Monitor.LogOnce(key, message, LogLevel.Warn);
         private void RequireThread()
         {
             if (!context.IsMainThread) throw new InvalidOperationException("AudioWrongThread");
@@ -127,7 +126,7 @@ namespace DTMAPI.Modules.Audio
                 string stop = (eventName ?? "").ToUpperInvariant();
                 if (stop == "STOP_BGM_FADEOUT" || stop == "STOP_BGM_IMMEDIATE")
                     try { module.music.Stop(DolocAPI.Sound, stop == "STOP_BGM_FADEOUT"); }
-                    catch (Exception ex) { module.Log("MusicStopPending reason=" + ex.GetBaseException().Message); }
+                    catch (Exception ex) { module.host.Monitor.LogOnce("MusicStop", "停止音乐失败：" + ex, LogLevel.Error); }
             }
             if (!TryReplaceAdmitted(eventName ?? "", requestedCallback == null ? null : callback, cookie))
                 AkSoundEngine.PostEvent(eventName, emitter, flags, callback, cookie);
@@ -206,11 +205,9 @@ namespace DTMAPI.Modules.Audio
             if (guarded.Attempted || !music.Eligible(request)) return;
             guarded.Attempted = true;
             var voice = engine.TryPlayMusic(eventName.ToUpperInvariant(), receipt => music.Observe(request, receipt),
-                () => music.Withdraw(request), out string detail);
+                () => music.Withdraw(request), out _);
             if (voice != null) { request.Voice = voice; guarded.PlayingId = voice.PlayingId; }
             else guarded.PlayingId = AkSoundEngine.PostEvent(eventName, emitter, flags, nativeCallback, cookie);
-            Log("MusicPost request=" + request.Id + "; logical=" + request.Logical + "; playing=" + guarded.PlayingId +
-                "; route=" + (voice == null ? "Native" : "P") + "; " + detail);
         }
         private static bool TryReplaceAdmitted(string eventName, AkCallbackManager.EventCallback? callback, object cookie)
         {
@@ -223,17 +220,16 @@ namespace DTMAPI.Modules.Audio
                 // A two-dimensional replacement owns its emitter. Forward the
                 // original native wrapper so its logical cookie is preserved.
                 var previous = module.driver.AdmittedCallback;
-                bool started; string detail;
+                bool started;
                 try
                 {
                     module.driver.AdmittedCallback = callback == null ? null : (Action<AkCallbackType, AkCallbackInfo>)((type, info) => callback(cookie, type, info));
-                    started = module.engine.TryReplace(nativeEvent, module.clock.ElapsedMilliseconds, out detail);
+                    started = module.engine.TryReplace(nativeEvent, module.clock.ElapsedMilliseconds, out _);
                 }
                 finally { module.driver.AdmittedCallback = previous; }
-                module.Log((started ? "PostStarted" : "Fallback") + " nativeEvent=" + eventName + "; " + detail + "; audible=unmeasured");
                 return started;
             }
-            catch (Exception ex) { module.Log("Fallback event=" + eventName + "; reason=" + ex.GetBaseException().Message); }
+            catch (Exception ex) { module.host.Monitor.LogOnce("TryReplaceAdmitted", "播放替换声音失败：" + ex, LogLevel.Error); }
             return false;
         }
         private static bool NativeParentReady()
@@ -260,7 +256,7 @@ namespace DTMAPI.Modules.Audio
 
                 if (idleRequested && !music.HasNativeCurrent && !music.HasPendingCancellation) SetDemand(false);
             }
-            catch (Exception ex) { nextTick = clock.ElapsedMilliseconds + 1000; Log("TickCleanupPending reason=" + ex.GetBaseException().Message); }
+            catch (Exception ex) { nextTick = clock.ElapsedMilliseconds + 1000; host.Monitor.LogOnce("Tick", "清理音频失败：" + ex, LogLevel.Error); }
         }
         private void OnContext(DtmRuntimeContextSnapshot snapshot)
         {
@@ -325,7 +321,6 @@ namespace DTMAPI.Modules.Audio
             contextSubscription?.Dispose(); contextSubscription = null;
             update?.TryCancel(); update = null;
             demanded = false; musicHooks = false; current = null; disposed = true;
-            Log("Drained; tick=0; media=0; voices=0");
         }
     }
 }

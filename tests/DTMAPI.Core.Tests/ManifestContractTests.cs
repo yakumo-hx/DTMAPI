@@ -64,12 +64,9 @@ namespace DTMAPI.UnitTests
                 Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", Path.Combine(root, "Persistent"));
 
                 var scanner = new ModScanner(new RuntimePaths(root, root));
-                scanner.Discover();
+                var found = scanner.Discover();
 
-                Assert(
-                    scanner.Warnings.Any(warning =>
-                        warning.Contains("DTMAPI.Tests.UpdateKeys", StringComparison.Ordinal) &&
-                        warning.Contains("inactive schema-only metadata", StringComparison.Ordinal)),
+                Assert(found.Any(mod => mod.Manifest.UniqueID == "DTMAPI.Tests.UpdateKeys") && scanner.Warnings.Any(warning => warning.Contains("DTMAPI.Tests.UpdateKeys") && warning.Contains("UpdateKeys，")),
                     "UpdateKeys must have an explicit inactive/schema-only diagnostic until an update service exists.");
             }
             finally

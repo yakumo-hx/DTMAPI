@@ -9,13 +9,13 @@ namespace DTMAPI.GameBridge.DolocTown
 {
     internal sealed class HarmonyModPatchCleanup : IModPatchCleanup
     {
-        public ModOwnerCleanupParticipantResult RemovePatches(
+        public ModPatchCleanupResult RemovePatches(
             IReadOnlyCollection<Assembly> exclusive,
             IReadOnlyCollection<Assembly> shared,
             string ownerHint)
         {
             if (exclusive.Count == 0 && shared.Count == 0)
-                return ModOwnerCleanupParticipantResult.None("No managed assembly was bound for this Mod.");
+                return ModPatchCleanupResult.None("No managed assembly was bound for this Mod.");
 
             var harmony = new Harmony("DTMAPI.Cleanup");
             int removed = 0;
@@ -57,7 +57,7 @@ namespace DTMAPI.GameBridge.DolocTown
                 remaining += stillInstalled;
             }
             int failed = remaining == 0 && failures.Count == 0 ? 0 : 1;
-            return new ModOwnerCleanupParticipantResult(removed, remaining, failed,
+            return new ModPatchCleanupResult(removed, remaining, failed,
                 "Harmony patches removed=" + removed + "; remaining=" + remaining +
                 (failed == 0 ? "." : "; restart required. " + string.Join("; ", failures)));
         }

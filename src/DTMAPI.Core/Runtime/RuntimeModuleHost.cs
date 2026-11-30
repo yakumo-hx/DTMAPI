@@ -6,10 +6,9 @@ namespace DTMAPI.Core.Runtime
 {
     // Fixed Runtime composition supplies modules and contexts. Domain methods are
     // never discovered by reflection; only the component factory is a load boundary.
-    internal sealed class RuntimeModuleHost : IModOwnerCleanupParticipant
+    internal sealed class RuntimeModuleHost
     {
         private readonly Dictionary<string, IRuntimeModule> modules = new Dictionary<string, IRuntimeModule>(StringComparer.OrdinalIgnoreCase);
-        public string ParticipantId => "Core.RuntimeModules";
         internal void Register(IRuntimeModule module, IRuntimeModuleContext context)
         {
             modules.Add(context.ProviderId, module);
@@ -21,21 +20,14 @@ namespace DTMAPI.Core.Runtime
                 throw;
             }
         }
-        internal void BeginClose(string provider)
-        { if (modules.TryGetValue(provider, out var module)) module.BeginClose(); }
-        internal RuntimeModuleCleanup TryClose(string provider)
+        internal void RemoveOwner(string provider)
         {
-            if (!modules.TryGetValue(provider, out var module)) return new RuntimeModuleCleanup(0);
+            if (!modules.TryGetValue(provider, out var module)) return;
+            modules.Remove(provider);
             module.BeginClose();
             var result = module.TryClose();
-            if (result.Released) modules.Remove(provider);
-            return result;
+            if (!result.Released) throw new InvalidOperationException(result.Diagnostic);
         }
-        public ModOwnerCleanupParticipantResult RemoveOwner(string ownerId, ModOwnerCleanupReason reason)
-        {
-            bool existed = modules.ContainsKey(ownerId);
-            var result = TryClose(ownerId);
-            return new ModOwnerCleanupParticipantResult(existed && result.Released ? 1 : 0, result.Remaining, result.RestartRequired ? 1 : 0, result.Diagnostic);
-        }
+
     }
 }

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <DtmApiTestSuite>modpage</DtmApiTestSuite>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <Import Project="../DTMAPI.UnitTests/Suite.props" />
+  <ItemGroup>
+    <Compile Include="ModSearchTests.cs" />
+    <Compile Include="../../mods/ModPage/src/ModSearch.cs" Link="ModSearch.cs" />
+  </ItemGroup>
+</Project>

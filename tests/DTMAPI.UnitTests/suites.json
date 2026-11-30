@@ -2,6 +2,30 @@
   "schemaVersion": 2,
   "suites": [
     {
+      "id": "modpage",
+      "project": "tests/DTMAPI.ModPage.Tests/DTMAPI.ModPage.Tests.csproj",
+      "default": [
+        "ModSearchTests.SearchAndSort"
+      ],
+      "focuses": {},
+      "dependencies": [],
+      "runner": "unit-exe",
+      "entry": "tests/DTMAPI.ModPage.Tests/DTMAPI.ModPage.Tests.csproj",
+      "distribution": "public",
+      "platforms": [
+        "Windows",
+        "Linux"
+      ],
+      "requires": [
+        "DotNet8"
+      ],
+      "purpose": "Mod page search and ordering.",
+      "enabledByDefault": true,
+      "inputs": [
+        "mods/ModPage/src/ModSearch.cs"
+      ]
+    },
+    {
       "id": "moresaves",
       "project": "tests/DTMAPI.MoreSaves.Tests/DTMAPI.MoreSaves.Tests.csproj",
       "default": [
@@ -39,38 +63,27 @@
         "OfficialPageLoadsNewPackagesAndSettlesAgainstRunningInstances",
         "RuntimeDependencyThreadsAndFailureCleanup",
         "RetiredPublicApiIsAbsentAndCurrentContractsRemain",
-        "ModResourcesUseBoundedIndependentSnapshotsAndOwnerPaths",
-        "ModuleScopesRetainFailedChildrenAndIsolateSiblings",
+        "ModResourcesUseIndependentSnapshotsAndOwnerPaths",
         "BuiltinProviderOriginSurvivesUnavailableComponents",
-        "ContentHostBindingsRequireExplicitVersionedDependencyAndSafeLayout",
-        "ContentHostsIsolatePacksAndRetainFailedActivationCleanup",
-        "ContentHostsRejectMissingVersionAndHandleReentrantClosure",
         "PackagePortableIdentityMatchesClrMetadataWithoutTargetExecution",
         "PackageSemVerUsesFullPrecedenceAndExplicitPrerelease",
         "PackageDependencyReaderRejectsAmbiguousNewWireFields",
         "PackageDependencyPlanOrdersDeclaredRelationships",
-        "VersionedConfigValidatesBeforeCommitAndMigratesOnlyOnce",
-        "InputDiagnosticsDescribeOwnerFocusSuppressionAndPotentialConflicts",
-        "OwnerTranslationsFormatRefreshAndDetachWithScope",
         "PlatformContextInvalidatesBeforeCallbacksAndRejectsFailedReadiness",
-        "PlatformSchedulerHonorsCutoffTickFairnessCapacityAndBudget",
-        "PlatformSchedulerCancelsRacesAndCompletesAsynchronously",
+        "PlatformSchedulerHonorsTickOrderFairnessAndDelay",
+        "PlatformSchedulerUsesMainThreadAndCompletesAsynchronously",
         "PlatformResourcesCloseInReverseOrderAndRetryFailures",
         "PlatformCommandsParseDispatchAndIsolateOwners",
         "ReflectionUsesExactSignaturesAndPreservesErrors",
-        "ReflectionMetadataUsesTypeIdentityAndBoundedCache",
+        "ReflectionMetadataUsesTypeIdentity",
         "ReflectionScopeClosesBindingsAndReleasesTargetRoots",
         "PublicReflectionUsesOptionalServiceAndIndependentOwnerClosure",
-        "OptionalServicesEnforceOwnerLifetimeAndCleanupRetry",
+        "OptionalServicesEnforceOwnerLifetime",
         "OptionalServicesHandleConstructionReentryAndThreadBoundary",
-        "OwnerFilesAndGlobalDataIsolateOwnersAndRetainAcrossPackageWithdrawal",
         "OwnerDataRejectsBadPathsAndLinkedRoots",
         "OwnerDataAllowsLinkedParents",
         "RuntimeStartsModsBelowLinkedParents",
         "RuntimeContentPathFailuresAreIsolated",
-        "GlobalDataPreservesBytesOnCorruptionFutureSchemaAndAtomicFailure",
-        "GlobalDataMigrationsPublishOnceAndPreserveOriginalOnFailure",
-        "GlobalDataMigrationFailureWindowsRetainCommittedBytes",
         "RuntimeStartsWithEmptyMods",
         "RuntimePathsDoNotCreateOrAdvertiseLegacyDevelopmentRoot",
         "TranslationLocaleFallbackFollowsNativeLanguageAndDeveloperOverrides",
@@ -78,9 +91,6 @@
         "ManifestContractTests.Run",
         "RuntimeBoundaryTests.RunAll",
         "RuntimeDiscoveryIgnoresUnconsumedContent",
-        "ContentManifestRegistryBuildsAuthoritativeIndexAndCapabilities",
-        "ContentManifestRegistryReportsManifestDependencyAndDuplicateDiagnostics",
-        "ContentManifestRegistryReportsRegistryDiffs",
         "RuntimeRotatesLatestLogAndRetainsHistory",
         "RuntimeApiRegistrationIsAtomicAndDynamicProviderReserved",
         "RuntimeApiCannotClaimLoadedOrdinaryOwner",
@@ -91,29 +101,23 @@
         "EntryPathUsesActualAssemblyRegardlessOfSuffix",
         "EntryTypeSelectsEntryAndMissingEntryTypeRejectsAmbiguousDll",
         "MinimumGameVersionWithoutDetectedGameVersionLogsWarning",
-        "DiagnosticsSnapshotApiExposesRuntimeState",
-        "RuntimeReportContextScansLogHeadAndTailForModFailures",
-        "DiagnosticsReportIncludesDebugConsoleLastGiveBreadcrumb",
+        "ModPackagesShowLoadStateAndErrors",
         "DiagnosticsServiceMissingCrashDumpWritesReadme",
         "DiagnosticsServiceCrashDirectoriesWithSameLeafUseDistinctZipEntries",
         "DiagnosticsServiceCrashDumpKeepsFollowingTextEvidence",
-        "ManagerViewModelMapsDiagnosticsSnapshot",
-        "ManagerRuntimeProviderRefreshesSnapshotAfterReportExport",
+        "UiExportLogsReturnsReportOrRecordsFailure",
         "HelperModRegistryBindsApiRegistrationToOwner",
         "HelperSharedAndOwnerBoundServicesEnforceThreadAndStaleSemantics",
         "RegistryAndConfigFacadesEnforceOwnerLifetime",
         "StructuredOwnerKeysDoNotCollideOrOverClean",
-        "OwnerBoundInputTracksAndCleansPerOwner",
         "InputKeybindParserCanonicalizesAliasesAndChords",
         "InputScopeGatesSamplingAndDispatch",
         "InputSuppressionIsButtonScopedWithinFrame",
-        "InputLegacyWrapperUsesKeybindRegistry",
-        "InputLegacyTrackedButtonDoesNotDispatchKeybindEvent",
         "InputPressedEdgeDispatchesWhenAlreadyReleased",
         "InputRapidRetapDispatchesSecondPress",
         "InputKeybindChordUsesPressedEdge",
-        "InputKeybindChordShortTapDispatchesPressedAndReleased",
-        "InputKeybindReleaseEdgeDispatchesAndClearsHeldState",
+        "InputKeybindChordShortTapDispatchesPressed",
+        "InputKeybindReleaseClearsHeldState",
         "InputGenericModifiersMatchEitherPhysicalSide",
         "InputOwnerBoundKeybindQueriesAreOwnerScoped",
         "InputRegistrationUpdatePreservesUnchangedHeldState",
@@ -128,13 +132,10 @@
         "ConfigMenuKeybindDefaultResetRestoresDeclaredValue",
         "ConfigMenuOwnerCleanupReleasesCallbacksHeldByStalePage",
         "FailedCodeModCleanupRemovesOwnerBoundRuntimeState",
-        "ModInstanceDisposeRunsBeforeOwnerRootReleaseAndRetries",
-        "CleanupParticipantExceptionsAreIsolated",
-        "CleanupParticipantThrowAndSinkFailuresRetryThroughDeactivation",
         "CodeModMinimumRuntimeRejectsBeforeAssemblyLoad",
         "CodeModPreAssemblyFailuresRequireRestartToRetry",
-        "FileMonitorSinkFailuresDoNotBlockExplicitOwnerCleanup",
         "RuntimeLoggingRetainsFullErrorEvidence",
+        "FailedEntryReleasesRegistrationsInReverseOrder",
         "FailedCodeModCleanupRunsAfterPartialEntryFailure",
         "ModMonitorErrorsBecomeRuntimeDiagnostics",
         "SaveAndTitleBoundariesPreserveProcessLifetimeOwnerServices",
@@ -148,24 +149,22 @@
         "DisabledDiscoveredModLocksConfigPage",
         "OfficialLocalModPackagesRespectOfficialEnablement",
         "UnverifiedWorkshopAndGameModsCannotOverrideOfficialLocalState",
-        "AuthorFileTreeDigestTests.AuthorFileTreeDigestMatchesFrozenCrossToolVectors",
-        "NativeWorkshopAuthorityAndAuthorSourceModesSelectDeterministically",
+        "EnabledOfficialSourcesRespectPriority",
+        "UnreadablePackageIsListedWithReason",
+        "DisabledDuplicateCopiesAreListedOnce",
         "DuplicateCodeModSourceIdentityChangeRequiresRestart",
         "ContentPackSelectionChangesWaitForRestart",
         "WorkshopSelectionChangesRequireRestartAndPreserveResidentCode",
         "ReservedRuntimeDependenciesSurviveTitleAndWorkshopRefresh",
-        "ExplicitOwnerDeactivationCascadesRequiredDependentInReverseOrder",
         "SourceRemovalPreservesResidentProvidersAndDependents",
         "SourceRefreshInPlaceUpgradeCannotAuthorizeResidentProviderVersion",
-        "ModalSessionsUseRealDispatchAndRejectStaleClosure",
+        "ModalSessionsRejectStaleClosure",
         "ConfigDialogsPreserveParentsAndReleaseOwnerCallbacks",
         "ConfigDialogsHandleReentryFailureAndBoundaries",
         "ConfigRestartRemindersAggregateSuccessfulSaves",
         "RuntimeUiBoundariesIsolateInputWithoutStoppingModUpdates",
         "InputAudienceSnapshotRemainsImmutableForTheFrame",
-        "InputOwnerModalTargetsQueriesAndSettlesRelease",
-        "InputConfigurationUpdateRetainsPressedBindingForRelease",
-        "InputSuppressionPreservesPhysicalCycleAndOwedRelease",
+        "InputOwnerModalTargetsQueriesAndKeybindPress",
         "Suppress_OneFrame_ClearsAfterUpdate"
       ],
       "focuses": {
@@ -175,15 +174,11 @@
         "audio-runtime": [
           "RuntimeAudioRegistersInternalCapabilityWithoutPlayback"
         ],
-        "content-host": [
+        "module-content": [
           "RuntimeStartsModsBelowLinkedParents",
           "RuntimeContentPathFailuresAreIsolated",
-          "ModuleScopesRetainFailedChildrenAndIsolateSiblings",
           "BuiltinProviderOriginSurvivesUnavailableComponents",
-          "ModResourcesUseBoundedIndependentSnapshotsAndOwnerPaths",
-          "ContentHostBindingsRequireExplicitVersionedDependencyAndSafeLayout",
-          "ContentHostsIsolatePacksAndRetainFailedActivationCleanup",
-          "ContentHostsRejectMissingVersionAndHandleReentrantClosure"
+          "ModResourcesUseIndependentSnapshotsAndOwnerPaths"
         ],
         "config-correctness": [
           "ConfigJsonEscapesRoundTripWithoutRewriting",
@@ -195,17 +190,14 @@
           "ConfigDialogsPreserveParentsAndReleaseOwnerCallbacks",
           "ConfigDialogsHandleReentryFailureAndBoundaries",
           "ConfigRestartRemindersAggregateSuccessfulSaves",
-          "ModalSessionsUseRealDispatchAndRejectStaleClosure",
-          "ConfigMenuEditsSaveCancelAndDetectConflicts",
-          "ManagerViewModelMapsDiagnosticsSnapshot"
+          "ModalSessionsRejectStaleClosure",
+          "ConfigMenuEditsSaveCancelAndDetectConflicts"
         ],
         "g10-modal-core": [
-          "ModalSessionsUseRealDispatchAndRejectStaleClosure",
+          "ModalSessionsRejectStaleClosure",
           "RuntimeUiBoundariesIsolateInputWithoutStoppingModUpdates",
           "InputAudienceSnapshotRemainsImmutableForTheFrame",
-          "InputOwnerModalTargetsQueriesAndSettlesRelease",
-          "InputConfigurationUpdateRetainsPressedBindingForRelease",
-          "InputSuppressionPreservesPhysicalCycleAndOwedRelease"
+          "InputOwnerModalTargetsQueriesAndKeybindPress"
         ],
         "platform-package-dependencies": [
           "PackagePortableIdentityMatchesClrMetadataWithoutTargetExecution",
@@ -213,8 +205,7 @@
           "PackageDependencyReaderRejectsAmbiguousNewWireFields",
           "PackageDependencyPlanOrdersDeclaredRelationships"
         ],
-        "monster-fixed-load-plan": [
-          "ColdFixedPlansIgnoreDisabledOptionalSources",
+        "fixed-load-plan": [
           "LegacyColdPlanKeepsRequiredDependencyRejection",
           "PackagePlanSelectsOfficialReadyCandidates",
           "LegacyFixedPlanUsesOfficialSourcesAndKeepsLifetime",
@@ -233,7 +224,6 @@
           "CodeModPreAssemblyFailuresRequireRestartToRetry",
           "FailedCodeModCleanupRunsAfterPartialEntryFailure",
           "WorkshopSelectionChangesRequireRestartAndPreserveResidentCode",
-          "ColdFixedPlansIgnoreDisabledOptionalSources",
           "LegacyColdPlanKeepsRequiredDependencyRejection",
           "PackagePlanSelectsOfficialReadyCandidates",
           "LegacyFixedPlanUsesOfficialSourcesAndKeepsLifetime",
@@ -255,46 +245,35 @@
         ],
         "platform-reflection-core": [
           "ReflectionUsesExactSignaturesAndPreservesErrors",
-          "ReflectionMetadataUsesTypeIdentityAndBoundedCache",
+          "ReflectionMetadataUsesTypeIdentity",
           "ReflectionScopeClosesBindingsAndReleasesTargetRoots"
         ],
         "platform-reflection-public": [
           "PublicReflectionUsesOptionalServiceAndIndependentOwnerClosure",
           "ReflectionUsesExactSignaturesAndPreservesErrors",
-          "ReflectionMetadataUsesTypeIdentityAndBoundedCache",
+          "ReflectionMetadataUsesTypeIdentity",
           "ReflectionScopeClosesBindingsAndReleasesTargetRoots"
         ],
         "platform-services-core": [
-          "OptionalServicesEnforceOwnerLifetimeAndCleanupRetry",
-          "OptionalServicesHandleConstructionReentryAndThreadBoundary",
-          "ModInstanceDisposeRunsBeforeOwnerRootReleaseAndRetries"
+          "OptionalServicesEnforceOwnerLifetime",
+          "OptionalServicesHandleConstructionReentryAndThreadBoundary"
         ],
         "platform-data-core": [
-          "OwnerFilesAndGlobalDataIsolateOwnersAndRetainAcrossPackageWithdrawal",
           "OwnerDataRejectsBadPathsAndLinkedRoots",
-          "OwnerDataAllowsLinkedParents",
-          "GlobalDataPreservesBytesOnCorruptionFutureSchemaAndAtomicFailure",
-          "GlobalDataMigrationsPublishOnceAndPreserveOriginalOnFailure",
-          "GlobalDataMigrationFailureWindowsRetainCommittedBytes"
+          "OwnerDataAllowsLinkedParents"
         ],
         "platform-settings-core": [
-          "VersionedConfigValidatesBeforeCommitAndMigratesOnlyOnce",
-          "InputDiagnosticsDescribeOwnerFocusSuppressionAndPotentialConflicts",
-          "OwnerTranslationsFormatRefreshAndDetachWithScope",
           "InputAudienceSnapshotRemainsImmutableForTheFrame",
           "TranslationLocaleFallbackFollowsNativeLanguageAndDeveloperOverrides"
         ],
         "platform-runtime-core": [
           "PlatformContextInvalidatesBeforeCallbacksAndRejectsFailedReadiness",
-          "PlatformSchedulerHonorsCutoffTickFairnessCapacityAndBudget",
-          "PlatformSchedulerCancelsRacesAndCompletesAsynchronously",
+          "PlatformSchedulerHonorsTickOrderFairnessAndDelay",
+          "PlatformSchedulerUsesMainThreadAndCompletesAsynchronously",
           "PlatformResourcesCloseInReverseOrderAndRetryFailures",
           "PlatformCommandsParseDispatchAndIsolateOwners"
         ],
-        "moreequipment-product": [
-          "ModInstanceDisposeRunsBeforeOwnerRootReleaseAndRetries"
-        ],
-        "debugconsole-product": [
+        "translation-fallback": [
           "TranslationLocaleFallbackFollowsNativeLanguageAndDeveloperOverrides"
         ],
         "content-query": [
@@ -306,13 +285,11 @@
         "phase1-core-cleanup": [
           "InputScopeGatesSamplingAndDispatch",
           "InputSuppressionIsButtonScopedWithinFrame",
-          "InputLegacyWrapperUsesKeybindRegistry",
-          "InputLegacyTrackedButtonDoesNotDispatchKeybindEvent",
           "InputPressedEdgeDispatchesWhenAlreadyReleased",
           "InputRapidRetapDispatchesSecondPress",
           "InputKeybindChordUsesPressedEdge",
-          "InputKeybindChordShortTapDispatchesPressedAndReleased",
-          "InputKeybindReleaseEdgeDispatchesAndClearsHeldState",
+          "InputKeybindChordShortTapDispatchesPressed",
+          "InputKeybindReleaseClearsHeldState",
           "InputGenericModifiersMatchEitherPhysicalSide",
           "InputOwnerBoundKeybindQueriesAreOwnerScoped",
           "InputRegistrationUpdatePreservesUnchangedHeldState",
@@ -323,19 +300,15 @@
           "SaveAndTitleBoundariesPreserveProcessLifetimeOwnerServices",
           "RuntimeUiBoundariesIsolateInputWithoutStoppingModUpdates",
           "InputAudienceSnapshotRemainsImmutableForTheFrame",
-          "InputOwnerModalTargetsQueriesAndSettlesRelease",
-          "InputConfigurationUpdateRetainsPressedBindingForRelease",
-          "InputSuppressionPreservesPhysicalCycleAndOwedRelease",
+          "InputOwnerModalTargetsQueriesAndKeybindPress",
           "InputAudienceSteadyStateDoesNotAllocate",
           "Suppress_OneFrame_ClearsAfterUpdate"
         ],
-        "manager-ui": [
-          "ManagerViewModelMapsDiagnosticsSnapshot",
-          "ManagerRuntimeProviderRefreshesSnapshotAfterReportExport"
-        ],
         "official-selection": [
           "OfficialLocalModPackagesRespectOfficialEnablement",
-          "NativeWorkshopAuthorityAndAuthorSourceModesSelectDeterministically",
+          "EnabledOfficialSourcesRespectPriority",
+          "UnreadablePackageIsListedWithReason",
+          "DisabledDuplicateCopiesAreListedOnce",
           "DuplicateCodeModSourceIdentityChangeRequiresRestart",
           "ContentPackSelectionChangesWaitForRestart",
           "WorkshopSelectionChangesRequireRestartAndPreserveResidentCode",
@@ -351,7 +324,6 @@
           "WorkshopSelectionChangesRequireRestartAndPreserveResidentCode",
           "SourceRemovalPreservesResidentProvidersAndDependents",
           "SourceRefreshInPlaceUpgradeCannotAuthorizeResidentProviderVersion",
-          "ColdFixedPlansIgnoreDisabledOptionalSources",
           "LegacyColdPlanKeepsRequiredDependencyRejection",
           "PackagePlanSelectsOfficialReadyCandidates",
           "LegacyFixedPlanUsesOfficialSourcesAndKeepsLifetime",
@@ -381,6 +353,7 @@
         "PlatformSdkTargetRuntimeTests.RunAll",
         "AnimalModuleTests.Run",
         "HookRetriesUseTheFrameClockAndClosePermanently",
+        "TitleSettingsTextFollowsGameLanguage",
         "TitleSettingsFitsChangingViewportAndDefersEntryUntilRestart",
         "NativeTitleEntryPreservesOtherActionsAndExit",
         "RuntimeInputConfigSerializesAndOwnsOnlyItsPage",
@@ -391,11 +364,9 @@
         "InputNativeEdgeLatchRetainsAndConsumesShortTapOnce",
         "InputNativeEdgeLatchRejectsDuplicateSourcesAndHeldPress",
         "TitleSettingsBoundaryClosesOnlyItsOwnedRuntimeMenu",
-        "TitleSettingsEventSystemDoesNotChooseInputSystemModuleWhenNotReady",
-        "TitleSettingsConfigPagerPreservesExplicitNavigation",
+        "TitleSettingsConfigListFollowsOnlyExplicitSelection",
         "TitleSettingsPresentationPreservesOrderAndDrafts",
         "TitleSettingsDetailsRetainLongDiagnosticText",
-        "GameBridgeOwnerRetainingServicesExposeCleanupBoundary",
         "SaveSavingParticipantFailureCancelsNativeBoundary",
         "NativeSaveResultControlsSavedEvent",
         "BootstrapFrameCallbacksTickAndSampleOnceInEitherOrder",
@@ -405,21 +376,18 @@
         "NativeWorkshopBridgeUsesCurrentModManagerStateInsteadOfStaleEnablementFile",
         "NativeWorkshopOptionalInfoFailureRetainsRequiredAuthorityWithoutInventingEnablement",
         "NativeWorkshopSubscriptionWithoutInstalledRootDoesNotAuthorizeRawDirectory",
-        "WorkshopValidationUsesNativeSourceSelection",
         "HookCallbackSafeFallbacksReturnFallbacksAndRecordDiagnostics",
         "HarmonyTargetSignatureSelectsExactOverload",
         "ItemDisplayNameApiReadsCurrentNativeTitles",
-        "GameBridgeFeatureFailureThrottleRecordsOneDiagnosticsErrorButKeepsFailureCount",
-        "GameBridgeFeatureFailureRecoveryStartsNewDiagnosticsEpisodeAfterStableSuccess",
-        "GameBridgeFeatureExceptionSummaryUnwrapsTargetInvocation",
-        "CropHarvestingUsesNativeMaturityAndCallerLimit"
+        "GameBridgeFeatureFailureIsRecordedWithoutStoppingOtherFeatures"
       ],
       "focuses": {
         "title-presentation": [
+          "TitleSettingsTextFollowsGameLanguage",
           "TitleSettingsRestartNoticeFollowsSuccessfulSwitchChanges",
           "TitleSettingsPresentationPreservesOrderAndDrafts",
           "TitleSettingsDetailsRetainLongDiagnosticText",
-          "TitleSettingsConfigPagerPreservesExplicitNavigation",
+          "TitleSettingsConfigListFollowsOnlyExplicitSelection",
           "RuntimeInputConfigSerializesAndOwnsOnlyItsPage",
           "ConfigFocusGraphReachesControlsAcrossRowsAndColumns",
           "TitleSettingsBoundaryClosesOnlyItsOwnedRuntimeMenu"
@@ -464,11 +432,8 @@
         "moreequipment-product": [
           "SaveSavingParticipantFailureCancelsNativeBoundary"
         ],
-        "title-config-pager": [
-          "TitleSettingsConfigPagerPreservesExplicitNavigation"
-        ],
-        "crop-harvesting": [
-          "CropHarvestingUsesNativeMaturityAndCallerLimit"
+        "title-config-list": [
+          "TitleSettingsConfigListFollowsOnlyExplicitSelection"
         ]
       },
       "dependencies": [],
@@ -489,11 +454,11 @@
       "id": "compatibility",
       "project": "tests/DTMAPI.Compatibility.Tests/DTMAPI.Compatibility.Tests.csproj",
       "default": [
-        "InactiveOwnerCleanupCanBeRetriedUntilZero"
+        "ShutdownDisposesModsOnceInReverseLoadOrder"
       ],
       "focuses": {
         "owner-cleanup": [
-          "InactiveOwnerCleanupCanBeRetriedUntilZero"
+          "ShutdownDisposesModsOnceInReverseLoadOrder"
         ]
       },
       "dependencies": [],
@@ -684,8 +649,7 @@
       "id": "zoom",
       "project": "tests/DTMAPI.Zoom.Tests/DTMAPI.Zoom.Tests.csproj",
       "default": [
-        "ZoomProductTests.RunAll",
-        "ZoomProductArchitectureBoundariesRemainOrdinary"
+        "ZoomProductTests.RunAll"
       ],
       "focuses": {
         "zoom-product": [
@@ -716,95 +680,14 @@
       "id": "debugconsole",
       "project": "tests/DTMAPI.DebugConsole.Tests/DTMAPI.DebugConsole.Tests.csproj",
       "default": [
-        "DebugConsoleSelectedStackDeleteIdentityAndContents",
-        "DebugConsoleSelectedStackDeleteNotificationAndUiLifetime",
-        "DebugConsoleCropCircleAndFamilies",
-        "DebugConsoleCropPartialAndIdentity",
-        "DebugConsoleCatalogCountDispatchAndPartialResults",
-        "DebugConsoleCatalogFailureRetriesWithoutLostRows",
-        "DebugConsoleResponsiveLayoutKeepsPhysicalTargetsAndStableBreakpoints",
-        "DebugConsoleMonsterPositionConvertsToExactNativeVector2",
-        "DebugConsoleSpawnProductTests.RunAll",
-        "DebugConsoleInventoryProductTests.RunAll",
+        "CatalogFiltersIncludeEveryKind",
+        "SelectedStackTracksContainerChanges",
+        "ConsoleSettingsKeepSavedQuantities",
         "DebugConsoleLocalizedContentHasOneNineLanguageKeySet",
-        "DebugConsoleFinalSpeedMultiplierPreservesNativeBuffState",
-        "DebugConsoleOneHundredCompatibilitySemantics",
-        "DebugConsoleTitleDestroysUiGraphAndSaveRequiresConfirmation",
-        "DebugConsoleHostBindingFollowsOwnerLifetime",
-        "DebugConsoleModalIdentityKeepsReentryAndRestoreRetry",
-        "DebugConsoleRawYCloseDelegatesToOwnerKeybind",
-        "DebugConsoleEscapeCloseDrainProtectsNativeOwnerBoundary",
-        "DebugConsoleEventSystemDoesNotChooseInputSystemModuleWhenNotReady",
-        "DebugConsoleUsesOnlyCellPointerDownRightClickGivePath",
-        "MovementDebugLeaseClearsAtSaveBoundariesAndMissingMotionReset",
-        "DebugConsoleHarmonyOwnerFixturePasses",
-        "DebugConsoleSaveLoadedRestoresBeforePublishingSession",
-        "DebugConsoleCatalogPagingPreservesQueriesAndSnapshots",
-        "DebugConsoleCatalogSourcesAvoidItemTraversalAndRetry"
+        "DebugConsoleHarmonyOwnerFixturePasses"
       ],
       "focuses": {
-        "debugconsole-product": [
-          "DebugConsoleModalIdentityKeepsReentryAndRestoreRetry",
-          "DebugConsoleRawYCloseDelegatesToOwnerKeybind",
-          "DebugConsoleResponsiveLayoutKeepsPhysicalTargetsAndStableBreakpoints",
-          "DebugConsoleMonsterPositionConvertsToExactNativeVector2",
-          "DebugConsoleSpawnProductTests.RunAll",
-          "DebugConsoleInventoryProductTests.RunAll",
-          "DebugConsoleLocalizedContentHasOneNineLanguageKeySet",
-          "DebugConsoleHarmonyOwnerFixturePasses",
-          "DebugConsoleSaveLoadedRestoresBeforePublishingSession",
-          "DebugConsoleFinalSpeedMultiplierPreservesNativeBuffState",
-          "DebugConsoleOneHundredCompatibilitySemantics",
-          "DebugConsoleTitleDestroysUiGraphAndSaveRequiresConfirmation",
-          "DebugConsoleUsesOnlyCellPointerDownRightClickGivePath"
-        ],
-        "y-simplification": [
-          "DebugConsoleCatalogPagingPreservesQueriesAndSnapshots",
-          "DebugConsoleCatalogSourcesAvoidItemTraversalAndRetry",
-          "DebugConsoleRawYCloseDelegatesToOwnerKeybind",
-          "DebugConsoleEscapeCloseDrainProtectsNativeOwnerBoundary",
-          "DebugConsoleModalIdentityKeepsReentryAndRestoreRetry",
-          "DebugConsoleResponsiveLayoutKeepsPhysicalTargetsAndStableBreakpoints",
-          "DebugConsoleCatalogCountDispatchAndPartialResults",
-          "DebugConsoleCatalogFailureRetriesWithoutLostRows",
-          "DebugConsoleUsesOnlyCellPointerDownRightClickGivePath",
-          "DebugConsoleSpawnProductTests.RunAll",
-          "DebugConsoleInventoryProductTests.RunAll"
-        ],
-        "y-owner-boundary-diagnostic": [
-          "DebugConsoleFrozenCoreOwnerBoundaryDiagnostic"
-        ],
-        "y-selected-delete": [
-          "DebugConsoleSelectedStackDeleteIdentityAndContents",
-          "DebugConsoleSelectedStackDeleteNotificationAndUiLifetime",
-          "DebugConsoleLocalizedContentHasOneNineLanguageKeySet"
-        ],
-        "y-crop-maturity": [
-          "DebugConsoleCropCircleAndFamilies",
-          "DebugConsoleCropPartialAndIdentity",
-          "DebugConsoleLocalizedContentHasOneNineLanguageKeySet"
-        ],
-        "y-catalog-count": [
-          "DebugConsoleCatalogCountDispatchAndPartialResults",
-          "DebugConsoleCatalogFailureRetriesWithoutLostRows",
-          "DebugConsoleSpawnProductTests.RunAll",
-          "DebugConsoleInventoryProductTests.RunAll",
-          "DebugConsoleLocalizedContentHasOneNineLanguageKeySet",
-          "DebugConsoleUsesOnlyCellPointerDownRightClickGivePath"
-        ],
-        "y-session-modes": [
-          "DebugConsoleCustomTimeIsBoundedAndIndependent",
-          "DebugConsoleModalIdentityKeepsReentryAndRestoreRetry",
-          "DebugConsoleHarmonyOwnerFixturePasses",
-          "DebugConsoleFinalSpeedMultiplierPreservesNativeBuffState",
-          "DebugConsoleLocalizedContentHasOneNineLanguageKeySet"
-        ],
-        "debugconsole-compatibility-owner": [
-          "DebugConsoleHarmonyOwnerFixturePasses"
-        ],
-        "debugconsole-inventory": [
-          "DebugConsoleInventoryProductTests.RunAll"
-        ]
+        "debugconsole-compatibility-owner": ["DebugConsoleHarmonyOwnerFixturePasses"]
       },
       "dependencies": [
         "BepInExFixture"
@@ -854,8 +737,7 @@
       "enabledByDefault": true,
       "inputs": [
         "mods/*/manifest.json",
-        "mods/*/info.json",
-        "sdk/schemas/dtmapi-author.schema.json"
+        "mods/*/info.json"
       ]
     },
     {
@@ -913,23 +795,29 @@
       ]
     },
     {
-      "id": "DTMAPI.MultiPlatformInstaller.Tests",
-      "runner": "existing-exe-focus",
-      "entry": "tests/DTMAPI.MultiPlatformInstaller.Tests/DTMAPI.MultiPlatformInstaller.Tests.csproj",
+      "id": "installer",
       "project": "tests/DTMAPI.MultiPlatformInstaller.Tests/DTMAPI.MultiPlatformInstaller.Tests.csproj",
+      "default": [
+        "InstallerTests.InstallUpgradeUninstall"
+      ],
+      "focuses": {},
+      "dependencies": [],
+      "runner": "unit-exe",
+      "entry": "tests/DTMAPI.MultiPlatformInstaller.Tests/DTMAPI.MultiPlatformInstaller.Tests.csproj",
       "distribution": "public",
       "platforms": [
-        "Windows"
+        "Windows",
+        "Linux"
       ],
       "requires": [
         "DotNet8"
       ],
-      "arguments": [],
-      "purpose": "DTMAPI.MultiPlatformInstaller.Tests contract checks.",
+      "purpose": "Install, upgrade and uninstall into a temporary game folder.",
       "enabledByDefault": true,
-      "default": [],
-      "focuses": {},
-      "dependencies": []
+      "inputs": [
+        "src/DTMAPI.MultiPlatformInstaller/",
+        "build/windows-installer/RuntimePackageFiles.cs"
+      ]
     },
     {
       "id": "oneaction",
@@ -974,10 +862,16 @@
         "DotNet8"
       ],
       "arguments": [],
-      "purpose": "Optional content contract and codec behavior without a game.",
+      "purpose": "音频注册、流式准备、音乐事件和撤回。",
       "enabledByDefault": true,
-      "default": [],
-      "focuses": {},
+      "default": ["", "--streaming", "--music-events", "--music-withdrawal"],
+      "focuses": {
+        "audio-content": [""],
+        "audio-streaming": ["--streaming"],
+        "audio-music-events": ["--music-events"],
+        "audio-music-withdrawal": ["--music-withdrawal"],
+        "audio-runtime-startup": ["--runtime-startup"]
+      },
       "dependencies": []
     },
     {
@@ -1013,11 +907,6 @@
     },
     {
       "path": "tests/DTMAPI.UnitTests/Fixtures/AdvancedRuntimeSuccessFixture/AdvancedRuntimeSuccessFixture.csproj",
-      "distribution": "public",
-      "purpose": "Referenced fixture/project or compatibility launcher, not a separately selected test suite."
-    },
-    {
-      "path": "tests/DTMAPI.UnitTests/Fixtures/ChestLocatorHarmonyOwnerFixture/ChestLocatorHarmonyOwnerFixture.csproj",
       "distribution": "public",
       "purpose": "Referenced fixture/project or compatibility launcher, not a separately selected test suite."
     },
@@ -1058,16 +947,6 @@
     },
     {
       "path": "tests/DTMAPI.UnitTests/Fixtures/RuntimeCodeModFixture/RuntimeCodeModFixture.csproj",
-      "distribution": "public",
-      "purpose": "Referenced fixture/project or compatibility launcher, not a separately selected test suite."
-    },
-    {
-      "path": "tests/DTMAPI.UnitTests/Fixtures/StrongPlantingGunHarmonyOwnerFixture/StrongPlantingGunHarmonyOwnerFixture.csproj",
-      "distribution": "public",
-      "purpose": "Referenced fixture/project or compatibility launcher, not a separately selected test suite."
-    },
-    {
-      "path": "tests/DTMAPI.UnitTests/Fixtures/StrongPlantingGunNativeFixture/StrongPlantingGunNativeFixture.csproj",
       "distribution": "public",
       "purpose": "Referenced fixture/project or compatibility launcher, not a separately selected test suite."
     },

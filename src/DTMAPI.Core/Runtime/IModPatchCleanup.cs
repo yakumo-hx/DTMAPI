@@ -5,7 +5,7 @@ namespace DTMAPI.Core.Runtime
 {
     internal interface IModPatchCleanup
     {
-        ModOwnerCleanupParticipantResult RemovePatches(
+        ModPatchCleanupResult RemovePatches(
             IReadOnlyCollection<Assembly> exclusive,
             IReadOnlyCollection<Assembly> shared,
             string ownerHint);

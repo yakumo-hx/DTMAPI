@@ -36,64 +36,15 @@ function Invoke-DtmApiGitValue {
     return [string]($output | Select-Object -First 1)
 }
 
-function Get-DtmApiGitCommonDir {
-    param(
-        [string] $RepoRoot = (Get-RepoRoot)
-    )
-
-    $commonDir = Invoke-DtmApiGitValue -RepoRoot $RepoRoot -Arguments @('rev-parse', '--git-common-dir')
-    if (-not [string]::IsNullOrWhiteSpace($commonDir)) {
-        if (-not [System.IO.Path]::IsPathRooted($commonDir)) {
-            $commonDir = Join-Path $RepoRoot $commonDir
-        }
-        return [System.IO.Path]::GetFullPath($commonDir)
-    }
-
-    return [System.IO.Path]::GetFullPath((Join-Path $RepoRoot '.git'))
-}
-
-function Get-DtmApiCurrentWorktree {
-    param(
-        [string] $RepoRoot = (Get-RepoRoot)
-    )
-
-    $worktree = Invoke-DtmApiGitValue -RepoRoot $RepoRoot -Arguments @('rev-parse', '--show-toplevel')
-    if ([string]::IsNullOrWhiteSpace($worktree)) {
-        return [System.IO.Path]::GetFullPath($RepoRoot)
-    }
-    return [System.IO.Path]::GetFullPath($worktree)
-}
-
-function Get-DtmApiCurrentBranch {
-    param(
-        [string] $RepoRoot = (Get-RepoRoot)
-    )
-
-    $branch = Invoke-DtmApiGitValue -RepoRoot $RepoRoot -Arguments @('branch', '--show-current')
-    if ([string]::IsNullOrWhiteSpace($branch)) {
-        return '(detached)'
-    }
-    return $branch
-}
-
-function Get-DtmApiCurrentCommit {
-    param(
-        [string] $RepoRoot = (Get-RepoRoot)
-    )
-
-    $commit = Invoke-DtmApiGitValue -RepoRoot $RepoRoot -Arguments @('rev-parse', '--short=12', 'HEAD')
-    if ([string]::IsNullOrWhiteSpace($commit)) {
-        return '(unknown)'
-    }
-    return $commit
-}
-
 function Read-LocalSettings {
     param(
         [string] $RepoRoot = (Get-RepoRoot)
     )
 
     $path = Join-Path $RepoRoot 'local.settings.json'
+    if (-not (Test-Path -LiteralPath $path) -and (Test-Path -LiteralPath (Join-Path $RepoRoot '../local.settings.json'))) {
+        $path = Join-Path $RepoRoot '../local.settings.json'
+    }
     if (Test-Path $path) {
         return Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
     }

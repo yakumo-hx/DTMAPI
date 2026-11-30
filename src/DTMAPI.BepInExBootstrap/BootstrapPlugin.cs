@@ -18,15 +18,12 @@ namespace DTMAPI.BepInExBootstrap
     {
         private DtmApiRuntime? runtime;
         private DolocTownGameBridge? bridge;
-        private ReflectedTitleMenuSettingsUi? titleSettingsUi;
+        private TitleSettingsController? titleSettings;
         private BepInExRuntimeHost? host;
+        private readonly Stopwatch startup = new Stopwatch();
         private bool initialized;
         private bool playerLoopFrameDriverInstalled;
-        private bool bridgeUpdateErrorLogged;
-        private bool titleUiUpdateErrorLogged;
-        private int updateFailureCount;
         private bool shutdownStarted;
-        private DateTimeOffset lastUpdateFailurePublishedAt = DateTimeOffset.MinValue;
         private EventInfo? applicationQuittingEvent;
         private Delegate? applicationQuittingHandler;
         private int? lastProcessedUnityFrame;
@@ -38,46 +35,37 @@ namespace DTMAPI.BepInExBootstrap
 
         public BootstrapPlugin() { }
 
-        public void OnEnable()
-        {
-            runtime?.RuntimeMonitor.Log("Unity OnEnable observed by DTMAPI bootstrap.");
-        }
-
         public void Awake()
         {
-            Stopwatch startup = Stopwatch.StartNew();
+            startup.Start();
             try
             {
-                Logger.LogInfo("DTMAPI startup segment Bootstrap.Awake begin.");
                 host = new BepInExRuntimeHost(Logger);
                 ConfigurePersistentRoot();
-                Logger.LogInfo("DTMAPI startup segment BepInEx init elapsedMs=" + startup.ElapsedMilliseconds + ".");
                 var configMenu = new ConfigMenuRegistry();
                 runtime = new DtmApiRuntime(host, configMenu, new HarmonyModPatchCleanup());
-                runtime.RegisterRuntimeModule("DTMAPI.Monsters");
                 runtime.RegisterRuntimeModule("DTMAPI.Audio");
                 runtime.RegisterRuntimeModule("DTMAPI.Animals");
-                titleSettingsUi = new ReflectedTitleMenuSettingsUi(runtime, configMenu);
-                runtime.AppendBgmGroups = titleSettingsUi.ReadStartupBgmAppend();
+                titleSettings = new TitleSettingsController(runtime, configMenu);
+                runtime.AppendBgmGroups = titleSettings.ReadStartupBgmAppend();
+                titleSettings.LoadView();
                 runtime.SaveSessionLoaded += (slot, isNewGame) => ReflectedUnityInput.ClearTransientState();
-                runtime.SaveSessionLoaded += (slot, isNewGame) => ReinstallPlayerLoopFrameDriver("SaveLoaded");
-                runtime.SaveSessionLoaded += (slot, isNewGame) => titleSettingsUi?.ResetForSaveBoundary(slot, isNewGame);
+                runtime.SaveSessionLoaded += (slot, isNewGame) => ReinstallPlayerLoopFrameDriver();
+                runtime.SaveSessionLoaded += (slot, isNewGame) => titleSettings?.ResetForSaveBoundary();
                 runtime.ReturnedToTitleBoundary += () => ReflectedUnityInput.ClearTransientState();
-                runtime.ReturnedToTitleBoundary += () => ReinstallPlayerLoopFrameDriver("ReturnedToTitle");
-                runtime.ReturnedToTitleBoundary += () => titleSettingsUi?.ResetForTitleBoundary();
+                runtime.ReturnedToTitleBoundary += () => ReinstallPlayerLoopFrameDriver();
+                runtime.ReturnedToTitleBoundary += () => titleSettings?.ResetForTitleBoundary();
                 bridge = new DolocTownGameBridge(runtime);
-                runtime.NativeLoadGameReturned += (slot, result) => ReinstallPlayerLoopFrameDriver("LoadGameReturned:" + slot.ToString(CultureInfo.InvariantCulture) + ":" + result.ToString(CultureInfo.InvariantCulture));
+                runtime.NativeLoadGameReturned += (slot, result) => ReinstallPlayerLoopFrameDriver();
                 runtime.NativeGameFrame += OnNativeGameFrame;
                 diagnosticsHotkey = ResolveDiagnosticsHotkey();
                 startupPrepared = true;
                 SubscribeApplicationQuitting();
                 TryInstallPlayerLoopFrameDriver();
-                Logger.LogInfo("DTMAPI Bootstrap prepared; native source capture and Runtime start are deferred until the first PlayerLoop frame after native Awake initialization.");
-                Logger.LogInfo("DTMAPI startup segment Bootstrap.Awake prepared elapsedMs=" + startup.ElapsedMilliseconds + ".");
             }
             catch (Exception ex)
             {
-                Logger.LogError("DTMAPI bootstrap failed: " + ex);
+                Logger.LogError("DTMAPI 启动准备失败：" + ex);
             }
         }
 
@@ -87,22 +75,21 @@ namespace DTMAPI.BepInExBootstrap
             if (!string.IsNullOrWhiteSpace(existing))
                 return;
 
-            string persistentDataPath = ResolveUnityPersistentDataPath();
+            string persistentDataPath = ReadUnityApplicationProperty("persistentDataPath");
             if (string.IsNullOrWhiteSpace(persistentDataPath))
                 return;
 
             string fullPath = Path.GetFullPath(persistentDataPath);
             Environment.SetEnvironmentVariable("DTMAPI_DOLOC_PERSISTENT_ROOT", fullPath);
-            Logger.LogInfo("DTMAPI persistent root resolved from Unity: " + fullPath);
         }
 
-        private static string ResolveUnityPersistentDataPath()
+        private static string ReadUnityApplicationProperty(string name)
         {
             try
             {
                 Type? application = Type.GetType("UnityEngine.Application, UnityEngine.CoreModule")
                     ?? Type.GetType("UnityEngine.Application, UnityEngine");
-                PropertyInfo? property = application?.GetProperty("persistentDataPath", BindingFlags.Public | BindingFlags.Static);
+                PropertyInfo? property = application?.GetProperty(name, BindingFlags.Public | BindingFlags.Static);
                 return property?.GetValue(null) as string ?? string.Empty;
             }
             catch
@@ -139,22 +126,20 @@ namespace DTMAPI.BepInExBootstrap
                     AppendPlayerLoopChildNoLock(ref root, driver, playerLoopSystemType, systemsField);
                 setCurrent.Invoke(null, new[] { root });
                 playerLoopFrameDriverInstalled = true;
-                runtime?.RuntimeMonitor.Log("DTMAPI scene-stable frame driver installed in Unity PlayerLoop.Update.");
             }
             catch (Exception ex)
             {
-                runtime?.Diagnostics.RecordWarning("DTMAPI.BepInExBootstrap", "Unity PlayerLoop frame driver installation failed.", ex.GetType().Name + ": " + ex.Message);
+                runtime?.Diagnostics.RecordErrorOnce("DTMAPI.BepInExBootstrap", "无法安装 Unity PlayerLoop 更新回调。", ex.ToString());
             }
         }
 
-        private void ReinstallPlayerLoopFrameDriver(string reason)
+        private void ReinstallPlayerLoopFrameDriver()
         {
             if (shutdownStarted)
                 return;
 
             playerLoopFrameDriverInstalled = false;
             TryInstallPlayerLoopFrameDriver();
-            runtime?.RuntimeMonitor.Log("DTMAPI PlayerLoop frame driver refreshed at lifecycle boundary " + reason + ". installed=" + playerLoopFrameDriverInstalled + ".");
         }
 
         private static bool AppendPlayerLoopDriverNoLock(ref object node, Type? targetGroupType, object driver, FieldInfo typeField, FieldInfo systemsField)
@@ -224,7 +209,7 @@ namespace DTMAPI.BepInExBootstrap
         private void OnPlayerLoopUpdate()
         {
             if (!startupAttempted)
-                TryStartRuntimeOnce("PlayerLoop.FirstFrame");
+                TryStartRuntimeOnce();
             if (!initialized)
                 return;
 
@@ -265,48 +250,41 @@ namespace DTMAPI.BepInExBootstrap
 
         public void Start()
         {
-            TryStartRuntimeOnce("Unity.Start");
+            TryStartRuntimeOnce();
         }
 
-        private void TryStartRuntimeOnce(string source)
+        private void TryStartRuntimeOnce()
         {
             if (initialized)
                 return;
             if (startupAttempted)
             {
-                Logger.LogError("DTMAPI Bootstrap Start was invoked again after an incomplete startup attempt; refusing a partial retry.");
+                Logger.LogError("DTMAPI 上次启动未完成，请重启游戏。");
                 return;
             }
             startupAttempted = true;
             if (!startupPrepared || runtime == null || bridge == null)
             {
-                Logger.LogError("DTMAPI Bootstrap Start could not continue because Awake preparation did not complete.");
+                Logger.LogError("DTMAPI 启动准备未完成。");
                 return;
             }
 
-            Stopwatch startup = Stopwatch.StartNew();
             try
             {
-                Logger.LogInfo("DTMAPI startup segment Bootstrap.StartRuntime begin source=" + source + ".");
                 if (ReflectedUnityInput.GetUnityFrameCount() == -1)
                     Logger.LogError("DTMAPI 无法读取 UnityEngine.Time.frameCount；每帧更新无法继续。");
-                bridge.CaptureNativeWorkshopSubscriptions("Bootstrap." + source + ".PreRuntime");
-                runtime.Start();
-                runtime.RuntimeMonitor.Log("Startup segment Bootstrap.RuntimeStart elapsedMs=" + startup.ElapsedMilliseconds + ".");
-                runtime.RuntimeMonitor.Log(
-                    IsDiagnosticsHotkeyEnabled()
-                        ? "DTMAPI diagnostics hotkey is dev-enabled on " + diagnosticsHotkey + "."
-                        : "DTMAPI diagnostics hotkey is disabled by default; use the title-page DTMAPI Settings entry.");
+                bridge.CaptureNativeWorkshopSubscriptions();
+                runtime.Start(ReadUnityApplicationProperty("version"));
                 bridge.Initialize();
-                runtime.RuntimeMonitor.Log("Startup segment Bootstrap.HarmonyInitialize elapsedMs=" + startup.ElapsedMilliseconds + ".");
                 TryInstallPlayerLoopFrameDriver();
                 initialized = true;
-                Logger.LogInfo("DTMAPI Bootstrap loaded.");
-                runtime.RuntimeMonitor.Log("Native-ready Unity lifecycle observed by DTMAPI bootstrap source=" + source + ". Startup segment Bootstrap.StartRuntime totalMs=" + startup.ElapsedMilliseconds + ".");
+                startup.Stop();
+                Logger.LogInfo($"DTMAPI {DtmApiRuntime.ApiVersion} 已启动，已加载 {runtime.LoadedMods.Count} 个 Mod。");
+                runtime.RuntimeMonitor.Log($"启动完成，耗时 {startup.ElapsedMilliseconds} 毫秒。");
             }
             catch (Exception ex)
             {
-                Logger.LogError("DTMAPI bootstrap Start failed: " + ex);
+                Logger.LogError("DTMAPI 启动失败：" + ex);
             }
         }
 
@@ -326,26 +304,24 @@ namespace DTMAPI.BepInExBootstrap
                 }
                 catch (Exception ex)
                 {
-                    RecordUpdateComponentError("DTMAPI.GameBridge", "GameBridge update failed.", ex, ref bridgeUpdateErrorLogged);
+                    activeRuntime.Diagnostics.RecordErrorOnce("DTMAPI.GameBridge", "游戏更新回调失败。", ex.ToString());
                 }
 
                 try
                 {
-                    titleSettingsUi?.Update();
+                    titleSettings?.Update();
                 }
                 catch (Exception ex)
                 {
-                    RecordUpdateComponentError("DTMAPI.TitleSettings", "Title settings UI update failed.", ex, ref titleUiUpdateErrorLogged);
+                    activeRuntime.Diagnostics.RecordErrorOnce("DTMAPI.TitleSettings", "设置页更新失败。", ex.ToString());
                 }
 
-                bool uiCapturingKey = titleSettingsUi != null && titleSettingsUi.IsCapturingKey;
+                bool uiCapturingKey = titleSettings != null && titleSettings.IsCapturingKey;
                 bool diagnosticsHandledInput = false;
                 if (!uiCapturingKey && IsDiagnosticsHotkeyEnabled() && ReflectedUnityInput.GetKeyDown(diagnosticsHotkey))
                 {
                     diagnosticsHandledInput = true;
-                    bool wasOpen = activeRuntime.UI.IsOpen;
                     activeRuntime.UI.Toggle();
-                    activeRuntime.RuntimeMonitor.Log("DTMAPI diagnostics hotkey " + diagnosticsHotkey + " observed. open=" + wasOpen + " -> " + activeRuntime.UI.IsOpen + " context=" + activeRuntime.UI.InputContext + ".");
                 }
 
                 if (!uiCapturingKey)
@@ -354,47 +330,13 @@ namespace DTMAPI.BepInExBootstrap
                     ReflectedUnityInput.DiscardLatchedEdges();
 
                 if (!diagnosticsHandledInput)
-                    titleSettingsUi?.ProcessEntryAction();
+                    titleSettings?.ProcessEntryAction();
                 activeRuntime.Update();
             }
             catch (Exception ex)
             {
-                RecordBootstrapUpdateError(ex);
+                runtime!.Diagnostics.RecordErrorOnce("DTMAPI.BepInExBootstrap", "每帧更新失败。", ex.ToString());
             }
-        }
-
-        private void RecordBootstrapUpdateError(Exception ex)
-        {
-            if (runtime == null)
-                return;
-
-            updateFailureCount++;
-            DateTimeOffset now = DateTimeOffset.UtcNow;
-            string summary = ex.GetType().Name + ": " + ex.Message;
-            if (updateFailureCount <= 3)
-            {
-                lastUpdateFailurePublishedAt = now;
-                runtime.Diagnostics.RecordError("DTMAPI.BepInExBootstrap", "Update failed.", ex.ToString());
-                runtime.RuntimeMonitor.Log("Bootstrap Update failed count=" + updateFailureCount + " " + summary, LogLevel.Warn);
-                return;
-            }
-
-            if ((now - lastUpdateFailurePublishedAt).TotalSeconds < 30)
-                return;
-
-            lastUpdateFailurePublishedAt = now;
-            string details = "count=" + updateFailureCount + ", lastError=" + summary;
-            runtime.Diagnostics.RecordWarning("DTMAPI.BepInExBootstrap", "Repeated Update failures throttled.", details);
-            runtime.RuntimeMonitor.Log("Throttled bootstrap Update failures " + details, LogLevel.Warn);
-        }
-
-        private void RecordUpdateComponentError(string owner, string message, Exception ex, ref bool alreadyLogged)
-        {
-            if (runtime == null || alreadyLogged)
-                return;
-            alreadyLogged = true;
-            runtime.Diagnostics.RecordError(owner, message, ex.ToString());
-            runtime.RuntimeMonitor.Log(message + " " + ex.GetType().Name + ": " + ex.Message, DTMAPI.Abstractions.LogLevel.Warn);
         }
 
         private void SampleDtmInputFrame()
@@ -432,7 +374,7 @@ namespace DTMAPI.BepInExBootstrap
 
         public void OnApplicationQuit()
         {
-            Shutdown("Unity OnApplicationQuit");
+            Shutdown();
         }
 
         private void SubscribeApplicationQuitting()
@@ -449,27 +391,25 @@ namespace DTMAPI.BepInExBootstrap
                 quitting.AddEventHandler(null, handler);
                 applicationQuittingEvent = quitting;
                 applicationQuittingHandler = handler;
-                runtime?.RuntimeMonitor.Log("DTMAPI shutdown subscribed to Unity Application.quitting.");
             }
             catch (Exception ex)
             {
-                runtime?.RuntimeMonitor.Log("Unity Application.quitting subscription failed: " + ex.GetType().Name + ": " + ex.Message, LogLevel.Warn);
+                runtime?.RuntimeMonitor.Log("无法订阅 Unity Application.quitting：" + ex.GetType().Name + ": " + ex.Message, LogLevel.Warn);
             }
         }
 
         private void OnApplicationQuitting()
         {
-            Shutdown("Unity Application.quitting");
+            Shutdown();
         }
 
-        private void Shutdown(string reason)
+        private void Shutdown()
         {
             if (shutdownStarted)
                 return;
             shutdownStarted = true;
 
             initialized = false;
-            runtime?.RuntimeMonitor.Log("DTMAPI bootstrap shutdown begin source=" + reason + ".");
             RunShutdownStage("Application.quitting subscription", () =>
             {
                 if (applicationQuittingEvent != null && applicationQuittingHandler != null)
@@ -479,10 +419,9 @@ namespace DTMAPI.BepInExBootstrap
             applicationQuittingHandler = null;
             RunShutdownStage("PlayerLoop driver", RemovePlayerLoopFrameDriver);
             RunShutdownStage("input transient state", ReflectedUnityInput.ClearTransientState);
-            RunShutdownStage("title UI", () => titleSettingsUi?.Shutdown(reason));
-            RunShutdownStage("GameBridge", () => bridge?.Shutdown(reason));
-            RunShutdownStage("Core", () => runtime?.NotifyRuntimeShutdown(reason));
-            runtime?.RuntimeMonitor.Log(reason + " observed by DTMAPI bootstrap.");
+            RunShutdownStage("title UI", () => titleSettings?.Shutdown());
+            RunShutdownStage("GameBridge", () => bridge?.Shutdown());
+            RunShutdownStage("Core", () => runtime?.NotifyRuntimeShutdown());
         }
 
         private void RunShutdownStage(string stage, Action action)
@@ -490,8 +429,7 @@ namespace DTMAPI.BepInExBootstrap
             try { action(); }
             catch (Exception ex)
             {
-                try { runtime?.RuntimeMonitor.Log("Bootstrap shutdown stage failed stage=" + stage + ": " + ex.GetType().Name + ": " + ex.Message, LogLevel.Warn); }
-                catch { }
+                runtime?.Diagnostics.RecordError("DTMAPI", "退出时清理失败：" + stage, ex.ToString());
             }
         }
 

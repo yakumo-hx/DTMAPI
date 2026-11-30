@@ -4,7 +4,6 @@
     <ProjectReference Include="../../src/DTMAPI.AudioContent/DTMAPI.AudioContent.csproj" />
     <ProjectReference Include="../../src/DTMAPI.AudioPreparation/DTMAPI.AudioPreparation.csproj" />
     <ProjectReference Include="../../src/DTMAPI.Core/DTMAPI.Core.csproj" />
-    <ProjectReference Include="../../src/DTMAPI.MonsterContent/DTMAPI.MonsterContent.csproj" />
     <Compile Include="../../src/DTMAPI.Modules.Audio/AudioEngine.cs" Link="AudioEngine.cs" />
     <Compile Include="../../src/DTMAPI.Modules.Audio/AudioEngine.Streaming.cs" Link="AudioEngine.Streaming.cs" />
     <Compile Include="../../src/DTMAPI.Modules.Audio/AudioEngine.MusicEvents.cs" Link="AudioEngine.MusicEvents.cs" />

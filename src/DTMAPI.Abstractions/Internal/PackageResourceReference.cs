@@ -5,7 +5,6 @@ namespace DTMAPI.Abstractions.Internal
 {
     // Internal optional-host protocol. Only Core can issue these capabilities;
     // an author path, callback or implementation cannot manufacture authority.
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.7.5")]
     public sealed class PackageResourceMetadata
     {
         internal PackageResourceMetadata(string source, string key, long length, long modified)
@@ -16,7 +15,6 @@ namespace DTMAPI.Abstractions.Internal
         public long ModifiedUtcTicks { get; }
         public bool Matches(PackageResourceMetadata other) => Source == other.Source && Key == other.Key && Length == other.Length && ModifiedUtcTicks == other.ModifiedUtcTicks;
     }
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.7.5")]
     public sealed class PackageResourceReference
     {
         private readonly Func<PackageResourceMetadata> inspect;
@@ -33,7 +31,6 @@ namespace DTMAPI.Abstractions.Internal
     }
     // One consumer transfers this read-only handle from main to worker. It has
     // no package API, arbitrary path, native object or authority to publish.
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.7.5")]
     public sealed class PackageResourceReadLease : Stream
     {
         private readonly Stream input;

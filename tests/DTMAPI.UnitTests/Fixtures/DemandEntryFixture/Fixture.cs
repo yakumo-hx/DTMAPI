@@ -10,6 +10,7 @@ namespace DTMAPI.DemandEntryFixture
 
     public sealed class ExplicitMod : DtmMod, IDisposable
     {
+        private IInputRegistration binding = null!;
         private IDtmHelper helper = null!;
         public static int EntryCount, UpdateCount, DisposeCount;
         public override void Entry(IDtmHelper value)
@@ -17,13 +18,13 @@ namespace DTMAPI.DemandEntryFixture
             helper = value;
             EntryCount++;
             helper.Events.GameLoop.UpdateTicked += Tick;
-            helper.Input.RegisterButton("F11");
+            binding = helper.Input.RegisterKeybind("fixture", "F11");
         }
         private void Tick(object sender, UpdateTickedEventArgs args) => UpdateCount++;
         public void Dispose()
         {
             helper.Events.GameLoop.UpdateTicked -= Tick;
-            helper.Input.UnregisterButton("F11");
+            binding.Dispose();
             DisposeCount++;
         }
     }

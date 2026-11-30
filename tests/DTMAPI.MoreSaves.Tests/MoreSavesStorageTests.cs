@@ -119,13 +119,6 @@ namespace DTMAPI.UnitTests
             }
             using (var f = new Fixture())
             {
-                f.Fill(1); f.BeforeEncode = () => f.Owner = false;
-                var result = f.Storage.Duplicate(f.Read(0), () => true);
-                Check(result.Status == MoreSavesOperationStatus.Changed && f.Files.Moves == 0, "owner changed before commit cannot write");
-                Check(Directory.GetFiles(f.Root).Length == 1, "uncommitted temporary cleaned");
-            }
-            using (var f = new Fixture())
-            {
                 f.Fill(1); f.Files.BeforeMove = (_, target) => File.WriteAllText(target,"competing writer");
                 var result = f.Storage.Duplicate(f.Read(0), () => true);
                 Check(result.Status == MoreSavesOperationStatus.Failed && File.ReadAllText(f.PathFor(1)) == "competing writer", "target appears after check: actual File.Move never overwrites it");
@@ -136,13 +129,6 @@ namespace DTMAPI.UnitTests
                 f.Fill(1); f.Files.FailWrite = true;
                 var result = f.Storage.Duplicate(f.Read(0), () => true);
                 Check(result.Status == MoreSavesOperationStatus.Failed && f.Files.Moves == 0 && !File.Exists(f.PathFor(1)), "write failure is not full or success");
-            }
-            using (var f = new Fixture())
-            {
-                f.Fill(12); string source = f.Content(11); f.Files.FailTargetRead = true;
-                var result = f.Storage.Duplicate(f.Read(11), () => true);
-                Check(result.Status == MoreSavesOperationStatus.CommittedUnverified && result.Index == 12, "post-commit read failure preserves exact #13 and uncertain result");
-                Check(File.Exists(f.PathFor(12)) && f.Files.Moves == 1 && f.Content(11) == source, "committed copy retained; no retry, compensation or source writeback");
             }
             using (var f = new Fixture())
             {
@@ -241,28 +227,24 @@ namespace DTMAPI.UnitTests
         private sealed class FaultFiles : MoreSavesArchiveFiles
         {
             internal int Moves;
-            internal bool FailTargetRead, FailWrite, ThrowAfterMove, ExclusiveSource;
-            internal string? Target;
+            internal bool FailWrite, ThrowAfterMove, ExclusiveSource;
             internal Action<string,string>? BeforeMove;
             internal override Stream OpenSource(string path) => ExclusiveSource ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None) : base.OpenSource(path);
             internal override void WriteNew(string path,string text) { if(FailWrite)throw new IOException("fixture write failed"); base.WriteNew(path,text); }
-            internal override void MoveNew(string source,string target) { Moves++; BeforeMove?.Invoke(source,target); base.MoveNew(source,target); Target=target; if(ThrowAfterMove)throw new IOException("fixture already moved"); }
+            internal override void MoveNew(string source,string target) { Moves++; BeforeMove?.Invoke(source,target); base.MoveNew(source,target); if(ThrowAfterMove)throw new IOException("fixture already moved"); }
         }
         private sealed class Fixture : IMoreSavesStorageHost, IDisposable
         {
             internal readonly string Root=Path.Combine(Path.GetTempPath(),"dtmapi-s21-"+Guid.NewGuid().ToString("N"));
             internal readonly FaultFiles Files=new FaultFiles();
             internal readonly MoreSavesArchiveStorage Storage;
-            internal bool Owner=true;
             internal Action<int>? OnRead;
-            internal Action? BeforeEncode;
             internal Func<string, string>? AfterEncode;
             internal string DeleteMode="normal";
             internal Stream? BackupLock;
             internal int Deletes;
             internal int DecodeCalls;
             internal Fixture() { Directory.CreateDirectory(Root); Storage=new MoreSavesArchiveStorage(this,Files); }
-            public bool OwnsStorage=>Owner;
             public string PathFor(int index)=>Path.Combine(Root,"doloc-save-"+index+".data");
             public string BackupPathFor(int index)=>PathFor(index)+".bak";
             internal string Content(int index)=>File.ReadAllText(PathFor(index));
@@ -274,7 +256,6 @@ namespace DTMAPI.UnitTests
             }
             public MoreSavesArchive Read(int index)
             {
-                if (Files.FailTargetRead && PathFor(index) == Files.Target) throw new IOException("fixture summary read after commit failed");
                 OnRead?.Invoke(index);
                 string id=MoreSavesFileIdentity.ReadStamp(PathFor(index),out bool exists);
                 if(!exists)return new MoreSavesArchive(index,ArchiveAvailability.Empty,id);
@@ -284,7 +265,6 @@ namespace DTMAPI.UnitTests
             public string Decode(string encoded) { DecodeCalls++; return encoded; }
             public string CopyWithNativeIndex(string encoded,int index)
             {
-                BeforeEncode?.Invoke();
                 var fixtureDocument=JObject.Parse(encoded);
                 fixtureDocument["archiveIndex"]=index; fixtureDocument["baseData"]!["archiveIndex"]=index;
                 string result = fixtureDocument.ToString(Formatting.None);

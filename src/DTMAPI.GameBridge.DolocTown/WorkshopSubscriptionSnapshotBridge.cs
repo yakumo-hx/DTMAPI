@@ -10,22 +10,20 @@ namespace DTMAPI.GameBridge.DolocTown
 {
     public sealed partial class DolocTownGameBridge
     {
-        internal bool CaptureNativeWorkshopSubscriptions(string reason, object? knownModManager = null, bool requireSteamInitialized = true)
+        internal bool CaptureNativeWorkshopSubscriptions(object? knownModManager = null, bool requireSteamInitialized = true)
         {
             if (!TryCaptureNativeWorkshopSubscriptionSnapshot(
-                    reason,
                     knownModManager,
                     requireSteamInitialized,
                     publishUnavailableOnFailure: true,
                     out NativeWorkshopSubscriptionSnapshot? snapshot))
                 return false;
 
-            PublishNativeWorkshopSubscriptionSnapshot(snapshot!, reason);
+            PublishNativeWorkshopSubscriptionSnapshot(snapshot!);
             return true;
         }
 
         private bool TryCaptureNativeWorkshopSubscriptionSnapshot(
-            string reason,
             object? knownModManager,
             bool requireSteamInitialized,
             bool publishUnavailableOnFailure,
@@ -110,12 +108,7 @@ namespace DTMAPI.GameBridge.DolocTown
                     source,
                     nativeInfoFailure,
                     rows);
-                runtime.RuntimeMonitor.Log(
-                    "Captured native Workshop subscription candidate reason=" + (reason ?? string.Empty) +
-                    "; count=" + rows.Length.ToString(CultureInfo.InvariantCulture) +
-                    "; nativeInfoCount=" + nativeInfoByWorkshopId.Count.ToString(CultureInfo.InvariantCulture) +
-                    "; nativeInfoFailure=" + (string.IsNullOrWhiteSpace(nativeInfoFailure) ? "none" : nativeInfoFailure) + ".",
-                    string.IsNullOrWhiteSpace(nativeInfoFailure) ? DTMAPI.Abstractions.LogLevel.Info : DTMAPI.Abstractions.LogLevel.Warn);
+                if (!string.IsNullOrEmpty(nativeInfoFailure)) runtime.RuntimeMonitor.Log("工坊启用信息读取失败：" + nativeInfoFailure, DTMAPI.Abstractions.LogLevel.Warn);
                 return true;
             }
             catch (Exception ex)
@@ -130,32 +123,20 @@ namespace DTMAPI.GameBridge.DolocTown
                         subscriptions: Array.Empty<NativeWorkshopSubscription>());
                 }
                 runtime.RuntimeMonitor.Log(
-                    "Native Workshop subscription candidate unavailable reason=" + (reason ?? string.Empty) +
-                    "; error=" + root.GetType().Name + ": " + root.Message + ".",
+                    "读取工坊订阅失败：" + root.GetType().Name + ": " + root.Message + ".",
                     DTMAPI.Abstractions.LogLevel.Warn);
                 return false;
             }
         }
 
         private void PublishNativeWorkshopSubscriptionSnapshot(
-            NativeWorkshopSubscriptionSnapshot snapshot,
-            string reason)
+            NativeWorkshopSubscriptionSnapshot snapshot)
         {
-            if (snapshot == null)
-                throw new ArgumentNullException(nameof(snapshot));
-
             runtime.UpdateNativeWorkshopSubscriptions(
                 available: true,
                 source: snapshot.Source,
                 failure: snapshot.Failure,
                 subscriptions: snapshot.Subscriptions);
-            runtime.RuntimeMonitor.Log(
-                "Published native Workshop subscription authority reason=" +
-                (reason ?? string.Empty) + "; count=" +
-                snapshot.Subscriptions.Length.ToString(CultureInfo.InvariantCulture) + ".",
-                string.IsNullOrWhiteSpace(snapshot.Failure)
-                    ? DTMAPI.Abstractions.LogLevel.Info
-                    : DTMAPI.Abstractions.LogLevel.Warn);
         }
 
         private static object? ResolveNativeModManager()

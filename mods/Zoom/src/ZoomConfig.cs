@@ -11,7 +11,6 @@ namespace DTMAPI.Zoom
         [DataMember] public string DecreaseKey { get; set; } = "Minus, KeypadMinus";
         [DataMember] public string MaximumKey { get; set; } = "Shift+Equals, Shift+KeypadPlus";
         [DataMember] public string ResetKey { get; set; } = "Shift+Minus, Shift+KeypadMinus";
-        [DataMember] public bool VerboseLogging { get; set; }
         [OnDeserializing]
         private void BeforeRead(StreamingContext context)
         {
@@ -25,7 +24,7 @@ namespace DTMAPI.Zoom
         {
             MaxViewScale = Clamp(MaxViewScale, 1d, 10d), Step = Clamp(Step, 0.05d, 2d),
             IncreaseKey = IncreaseKey ?? string.Empty, DecreaseKey = DecreaseKey ?? string.Empty,
-            MaximumKey = MaximumKey ?? string.Empty, ResetKey = ResetKey ?? string.Empty, VerboseLogging = VerboseLogging
+            MaximumKey = MaximumKey ?? string.Empty, ResetKey = ResetKey ?? string.Empty
         };
         private static double Clamp(double value, double min, double max) =>
             double.IsNaN(value) || double.IsInfinity(value) ? min : Math.Max(min, Math.Min(max, value));

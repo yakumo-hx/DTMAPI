@@ -80,7 +80,7 @@
 
 成年 Hatch 的原生鸡模板需要 `jump_0/1/2`。仓库维护修正后的 `Content/Sprites/hatch_frame_manifest.json`；组装器按 `asset-sources.json.hatchAdultJumpCompletion` 的固定规则，将既有 `jump_0` 原字节复制为 `jump_2`。原生 `jump_ready` 使用低身的 `0`，`jump` 循环使用抬身的 `1` 与低身的 `2`，落地后回到 idle。三帧保持 `32x32` 和原有朝向，左右翻转继续由原生 renderer 执行。原型四包只读，补帧不改变上述素材来源边界。
 
-旧四包与统一包包含相同的 species/item/LUT ID，绝不能同时启用。本地部署和游戏验收必须在共享 Runtime lock 下先隔离旧四包，再启用统一包。
+旧四包与统一包包含相同的 species/item/LUT ID，绝不能同时启用。本地部署和游戏验收时，先隔离旧四包，再启用统一包。
 
 ## 验证
 

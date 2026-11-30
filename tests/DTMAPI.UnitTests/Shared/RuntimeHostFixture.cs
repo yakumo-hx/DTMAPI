@@ -19,7 +19,6 @@ using System.Threading;
 using DTMAPI.Abstractions;
 using DTMAPI.Core.Diagnostics;
 using DTMAPI.Core.Logging;
-using DTMAPI.Core.Manager;
 using DTMAPI.Core.Manifesting;
 using DTMAPI.Core.Runtime;
 using DTMAPI.Core.Services;
@@ -81,11 +80,8 @@ namespace DTMAPI.UnitTests
             File.WriteAllText(statePath, state.ToJsonString());
         }
 
-        private static IEventsHelper CreateEventsProxy(DtmApiRuntime runtime, string owner)
-        {
-            object events = typeof(DtmApiRuntime).GetProperty("Events", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime)!;
-            return (IEventsHelper)events.GetType().GetMethod("CreateProxy", BindingFlags.Instance | BindingFlags.Public)!.Invoke(events, new object[] { owner })!;
-        }
+        private static IEventsHelper CreateEventsProxy(DtmApiRuntime runtime, string owner) =>
+            runtime.Events.CreateOwnerBoundProxy(owner, () => { });
 
         private sealed class FakeHost : IRuntimeHost
         {

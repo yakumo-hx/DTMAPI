@@ -64,7 +64,6 @@ namespace DTMAPI.GameBridge.DolocTown.Native
 
         internal MenuInput Read()
         {
-            if (!isTitle()) { modal = false; draining = false; if (dialogParent == null) return default; }
             if (!attempted) Initialize();
             if (!Ready) return default;
             try
@@ -76,7 +75,8 @@ namespace DTMAPI.GameBridge.DolocTown.Native
                     Up = Read(input, "BaseIsUpInProgress"), Down = Read(input, "BaseIsDownInProgress"),
                     Left = Read(input, "BaseIsLeftInProgress"), Right = Read(input, "BaseIsRightInProgress"),
                     Confirm = Read(input, "BaseIsConfirmInProgress"), Cancel = Read(input, "BaseIsCancelInProgress"),
-                    ConfirmEdge = Read(input, "BaseIsConfirmPressedThisFrame"), CancelEdge = Read(input, "BaseIsCancelPressed")
+                    ConfirmEdge = Read(input, "BaseIsConfirmPressedThisFrame"), CancelEdge = Read(input, "BaseIsCancelPressed"),
+                    Previous = Read(input, "BaseIsLastPressed"), Next = Read(input, "BaseIsNextPressed")
                 };
                 if (draining && result.IsNeutral) draining = false;
                 if (!dialogModal && dialogParent != null && (result.IsNeutral || !ReferenceEquals(dialogParent, CurrentNativeMenu))) dialogParent = null;
@@ -105,7 +105,7 @@ namespace DTMAPI.GameBridge.DolocTown.Native
                 userInput = Expression.Lambda<Func<object?>>(Expression.Convert(Expression.Property(null, property), typeof(object))).Compile();
                 ParameterExpression input = Expression.Parameter(typeof(object));
                 Expression typed = Expression.Convert(input, inputType);
-                foreach (string name in new[] { "BaseIsUpInProgress", "BaseIsDownInProgress", "BaseIsLeftInProgress", "BaseIsRightInProgress", "BaseIsConfirmInProgress", "BaseIsCancelInProgress", "BaseIsConfirmPressedThisFrame", "BaseIsCancelPressed" })
+                foreach (string name in new[] { "BaseIsUpInProgress", "BaseIsDownInProgress", "BaseIsLeftInProgress", "BaseIsRightInProgress", "BaseIsConfirmInProgress", "BaseIsCancelInProgress", "BaseIsConfirmPressedThisFrame", "BaseIsCancelPressed", "BaseIsLastPressed", "BaseIsNextPressed" })
                     buttons[name] = Expression.Lambda<Func<object, bool>>(Expression.Property(typed, name), input).Compile();
                 Expression move = Expression.Property(typed, "BaseMove");
                 x = Expression.Lambda<Func<object, double>>(Expression.Convert(Expression.Field(move, "x"), typeof(double)), input).Compile();
@@ -115,15 +115,13 @@ namespace DTMAPI.GameBridge.DolocTown.Native
                 dialogHooked = patcher.TryPatchPrefix("DolocTown.DolocGameUiState, Assembly-CSharp", "OnUpdate",
                     typeof(NativeMenuInputAdapter).GetMethod(nameof(AllowNativeMenuUpdate), BindingFlags.Public | BindingFlags.Static), 1);
                 if (dialogHooked) active = this;
-                runtime.SetHookStatus("UI.ConfigDialogNavigation", dialogHooked ? "installed" : "degraded", "DolocGameUiState.OnUpdate(Single)",
-                    "Blocks only the native menu instance underneath a config dialog, including closing input drain.");
-                runtime.SetHookStatus("UI.TitleConfigNavigation", hooked ? "installed" : "degraded", "HomePageUiState.OnUiUpdate(Single)",
-                    hooked ? "Title-only modal guard and native menu action readers installed; keyboard/controller journey not yet verified." : "Native title guard unavailable; custom navigation disabled.");
+                patcher.LogInstall("UI.ConfigDialogNavigation", dialogHooked, "DolocGameUiState.OnUpdate(Single)");
+                patcher.LogInstall("UI.TitleConfigNavigation", hooked, "HomePageUiState.OnUiUpdate(Single)");
             }
             catch (Exception ex)
             {
                 userInput = null;
-                runtime.SetHookStatus("UI.TitleConfigNavigation", "degraded", "Native menu action shape", ex.GetType().Name + ": " + ex.Message);
+                runtime.RuntimeMonitor.Log("标题菜单导航不可用：" + ex.GetType().Name + ": " + ex.Message, DTMAPI.Abstractions.LogLevel.Warn);
             }
         }
 
@@ -144,6 +142,8 @@ namespace DTMAPI.GameBridge.DolocTown.Native
     {
         internal double X, Y;
         internal bool Up, Down, Left, Right, Confirm, Cancel, ConfirmEdge, CancelEdge;
-        internal bool IsNeutral => Math.Abs(X) < 0.35 && Math.Abs(Y) < 0.35 && !Up && !Down && !Left && !Right && !Confirm && !Cancel && !ConfirmEdge && !CancelEdge;
+        // 游戏的"上一页""下一页"（键盘 Q/E、手柄肩键），按下的那一帧为真。
+        internal bool Previous, Next;
+        internal bool IsNeutral => Math.Abs(X) < 0.35 && Math.Abs(Y) < 0.35 && !Up && !Down && !Left && !Right && !Confirm && !Cancel && !ConfirmEdge && !CancelEdge && !Previous && !Next;
     }
 }

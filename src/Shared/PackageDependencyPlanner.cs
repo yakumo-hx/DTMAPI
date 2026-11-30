@@ -45,7 +45,7 @@ namespace DTMAPI.Internal.Authoring
                 foreach (PackageModDependency dependency in node.Dependencies)
                 {
                     bool present = byId.TryGetValue(dependency.Id, out PackagePlanInput? provider);
-                    bool available = present && (dependency.LegacyOrderingOnly || VersionFits(provider!.Version, dependency.Range));
+                    bool available = present && dependency.AcceptsVersion(provider!.Version);
                     if (available) (dependency.Required ? required : optional)[node.Id].Add(provider!.Id);
                     else
                     {
@@ -108,11 +108,6 @@ namespace DTMAPI.Internal.Authoring
                 remaining.Remove(next); order.Add(next);
             }
             return new PackageDependencyPlan { LoadOrder = order, Blocked = blocked, Warnings = warnings };
-        }
-        private static bool VersionFits(string text, PackageVersionRange range)
-        {
-            try { return range.Contains(PackageSemanticVersion.Parse(text)); }
-            catch (System.IO.InvalidDataException) { return false; }
         }
     }
 

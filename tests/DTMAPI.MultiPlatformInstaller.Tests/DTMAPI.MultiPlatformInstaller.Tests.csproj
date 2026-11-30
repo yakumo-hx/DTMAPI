@@ -1,15 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
-    <OutputType>Exe</OutputType>
-    <AssemblyName>DTMAPI.MultiPlatformInstaller.Tests</AssemblyName>
-    <RootNamespace>DTMAPI.MultiPlatformInstaller.Tests</RootNamespace>
-    <!-- 用 dotnet run 执行，通过反射检查自包含安装器。 -->
-    <IsTestProject>false</IsTestProject>
+    <DtmApiTestSuite>installer</DtmApiTestSuite>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
-    <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <Import Project="../DTMAPI.UnitTests/Suite.props" />
   <ItemGroup>
+    <Compile Include="InstallerTests.cs" />
     <ProjectReference Include="..\..\src\DTMAPI.MultiPlatformInstaller\DTMAPI.MultiPlatformInstaller.csproj" />
   </ItemGroup>
 </Project>

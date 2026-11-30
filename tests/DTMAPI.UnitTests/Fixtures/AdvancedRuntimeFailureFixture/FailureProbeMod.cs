@@ -14,7 +14,7 @@ namespace DTMAPI.AdvancedRuntimeFailureFixture
         public override void Entry(IDtmHelper helper)
         {
             helper.Events.GameLoop.UpdateTicked += (_, __) => { };
-            helper.Input.RegisterButton("F10");
+            helper.Input.RegisterKeybind("F10", "F10");
             throw new InvalidOperationException("throwing-advanced-sdk01-entry-probe");
         }
     }

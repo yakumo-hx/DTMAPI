@@ -6,7 +6,6 @@ using System.Linq;
 using System.Threading;
 using DTMAPI.Abstractions;
 using DTMAPI.Core.Diagnostics;
-using DTMAPI.Core.Manager;
 using DTMAPI.Core.Manifesting;
 using DTMAPI.Core.Runtime;
 
@@ -24,15 +23,7 @@ namespace DTMAPI.Core.Services
             Volatile.Write(ref publication, candidate);
         }
 
-        public IReadOnlyList<IWorkshopModInfo> GetOfficialMods() => Volatile.Read(ref publication).ToArray();
         public IReadOnlyList<IWorkshopModInfo> GetDtmApiMods() => Volatile.Read(ref publication).Where(m => !string.IsNullOrWhiteSpace(m.UniqueID)).ToArray();
-        public bool IsOfficialEnablementManaged(IWorkshopModInfo mod) => !mod.CanDTMApiToggle || mod.Source.Equals("Workshop", StringComparison.OrdinalIgnoreCase);
-        public string GetEnablementHint(IWorkshopModInfo mod)
-        {
-            if (IsOfficialEnablementManaged(mod))
-                return "请通过 Doloc Town 官方 Mod 界面或 Steam 创意工坊启用/禁用。";
-            return "本地非创意工坊 Mod；DTMAPI 可使用本地禁用标记。";
-        }
     }
 
     internal sealed class ContentQueryService : IContentQueryHelper
@@ -93,26 +84,6 @@ namespace DTMAPI.Core.Services
         public IReadOnlyList<IContentAssetInfo> FindAssets(string contentType) =>
             GetAssets().Where(asset => asset.ContentType.Equals(contentType, StringComparison.OrdinalIgnoreCase)).Cast<IContentAssetInfo>().ToArray();
 
-        public IReadOnlyList<string> GetKnownContentTypes() =>
-            GetAssets().Select(asset => asset.ContentType).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray();
-
-        public bool TryReadTextAsset(string relativePath, out string text)
-        {
-            ContentAssetInfo? asset = GetAssets().FirstOrDefault(value => value.RelativePath.Equals(relativePath, StringComparison.OrdinalIgnoreCase));
-            text = string.Empty;
-            if (asset == null)
-                return false;
-            try
-            {
-                text = File.ReadAllText(asset.SourcePath);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                diagnostics.RecordError(asset.SourceModId, "无法读取 Mod 包资源。", asset.SourcePath + ": " + ex.Message);
-                return false;
-            }
-        }
     }
 
     internal sealed class ContentAssetInfo : IContentAssetInfo
@@ -186,57 +157,14 @@ namespace DTMAPI.Core.Services
             new InputAudienceSnapshot(InputAudienceMode.Normal, string.Empty, scope, 0);
     }
 
-    internal readonly struct InputButtonDispatch
+    internal sealed class InputService : IInputHelper
     {
-        public InputButtonDispatch(string button, string targetOwnerId)
-        {
-            Button = button;
-            TargetOwnerId = targetOwnerId;
-        }
+        internal Action<string, Action>? TrackEntryRegistration { get; set; }
 
-        public string Button { get; }
-        public string TargetOwnerId { get; }
-        public bool IsBroadcast => TargetOwnerId.Length == 0;
-    }
-
-    internal readonly struct InputReleaseDispatch
-    {
-        public InputReleaseDispatch(string button, IReadOnlyList<string> recipientOwnerIds, string targetOwnerId)
-        {
-            Button = button;
-            RecipientOwnerIds = recipientOwnerIds;
-            TargetOwnerId = targetOwnerId;
-        }
-
-        public string Button { get; }
-        public IReadOnlyList<string> RecipientOwnerIds { get; }
-        public string TargetOwnerId { get; }
-        public bool IsSettlement => RecipientOwnerIds.Count > 0;
-        public bool IsBroadcast => !IsSettlement && TargetOwnerId.Length == 0;
-    }
-
-    internal readonly struct InputKeybindReleaseDispatch
-    {
-        public InputKeybindReleaseDispatch(InputKeybindDispatch keybind, IReadOnlyList<string> recipientOwnerIds, string targetOwnerId)
-        {
-            Keybind = keybind;
-            RecipientOwnerIds = recipientOwnerIds;
-            TargetOwnerId = targetOwnerId;
-        }
-
-        public InputKeybindDispatch Keybind { get; }
-        public IReadOnlyList<string> RecipientOwnerIds { get; }
-        public string TargetOwnerId { get; }
-        public bool IsSettlement => RecipientOwnerIds.Count > 0;
-    }
-
-    internal sealed partial class InputService : IInputHelper
-    {
         private const string GlobalOwnerId = "DTMAPI.Legacy.GlobalInput";
         private const int LocalSnapshotDormantFrameRetention = 2;
         private readonly Dictionary<string, InputRegistrationState> registrationsByKey = new Dictionary<string, InputRegistrationState>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, HashSet<string>> registrationKeysByOwner = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, HashSet<string>> registrationKeysByButton = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, LocalSnapshotOwnerState> localSnapshotOwners = new Dictionary<string, LocalSnapshotOwnerState>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int> activeLocalSnapshotOwnerCountsByButton = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> down = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -246,12 +174,6 @@ namespace DTMAPI.Core.Services
         private readonly HashSet<string> suppressedByOwner = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> keybindDown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> keybindPressed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> keybindReleased = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, IReadOnlyList<string>> buttonPressRecipients = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, PressedKeybind> pressedKeybinds = new Dictionary<string, PressedKeybind>(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> settlementReleasedByOwnerButton = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> settlementReleasedButtons = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> settlementReleasedKeybinds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, HashSet<string>> requiresNeutralByOwner = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> keybindRequiresNeutral = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private InputAudienceSnapshot? frameAudience;
@@ -282,16 +204,6 @@ namespace DTMAPI.Core.Services
             return new OwnerBoundInputHelper(this, ownerId, ensureOwnerActive ?? (() => { }));
         }
 
-        public void RegisterButton(string button)
-        {
-            RegisterButtonForOwner(GlobalOwnerId, button);
-        }
-
-        public void UnregisterButton(string button)
-        {
-            UnregisterButtonForOwner(GlobalOwnerId, button);
-        }
-
         public IInputRegistration RegisterKeybind(string id, string keybindText, DtmInputScope scope = DtmInputScope.Gameplay)
         {
             return RegisterKeybindForOwner(GlobalOwnerId, id, DtmKeybindList.Parse(keybindText), scope);
@@ -300,47 +212,6 @@ namespace DTMAPI.Core.Services
         public IInputRegistration RegisterKeybind(string id, DtmKeybindList keybinds, DtmInputScope scope = DtmInputScope.Gameplay)
         {
             return RegisterKeybindForOwner(GlobalOwnerId, id, keybinds, scope);
-        }
-
-        public IReadOnlyList<string> GetRegisteredButtons()
-        {
-            return registrationsByKey.Values
-                .SelectMany(registration => registration.Keybinds.GetButtonIds())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-        }
-
-        internal bool HasOwnerLegacyButtonRegistration(string ownerId, string button)
-        {
-            string normalizedOwner = NormalizeOwner(ownerId);
-            string normalizedButton = NormalizeButton(button);
-            if (normalizedButton.Length == 0)
-                return false;
-
-            string key = MakeRegistrationKey(normalizedOwner, "legacy:" + normalizedButton);
-            return registrationsByKey.TryGetValue(key, out InputRegistrationState registration) &&
-                !registration.Disposed &&
-                !registration.DispatchKeybindEvents &&
-                registration.ButtonIds.Any(candidate => candidate.Equals(normalizedButton, StringComparison.OrdinalIgnoreCase));
-        }
-
-        internal bool HasOwnerTypedKeybindForButton(string ownerId, string button)
-        {
-            string normalizedOwner = NormalizeOwner(ownerId);
-            string normalizedButton = NormalizeButton(button);
-            if (normalizedButton.Length == 0 || !registrationKeysByOwner.TryGetValue(normalizedOwner, out HashSet<string> ownerKeys))
-                return false;
-
-            foreach (string key in ownerKeys)
-            {
-                if (registrationsByKey.TryGetValue(key, out InputRegistrationState registration) &&
-                    !registration.Disposed &&
-                    registration.DispatchKeybindEvents &&
-                    registration.ButtonIds.Any(candidate => candidate.Equals(normalizedButton, StringComparison.OrdinalIgnoreCase)))
-                    return true;
-            }
-            return false;
         }
 
         public IReadOnlyList<string> GetButtonsToSample(InputAudienceSnapshot requestedAudience)
@@ -385,34 +256,17 @@ namespace DTMAPI.Core.Services
                 }
             }
 
-            foreach (PressedKeybind ledger in pressedKeybinds.Values)
-                AddButtonsToSample(ledger.ButtonIds);
-
-            foreach (string button in buttonPressRecipients.Keys)
-            {
-                if (sampleButtonsSet.Add(button))
-                    sampleButtonsBuffer.Add(button);
-            }
-
             sampleButtonsBuffer.Sort(StringComparer.OrdinalIgnoreCase);
             return sampleButtonsBuffer;
         }
 
-        public InputFrameResult RecordFrame(
+        public void RecordFrame(
             InputAudienceSnapshot requestedAudience,
             IReadOnlyList<InputButtonSample> buttonSamples,
-            Func<InputButtonDispatch, IReadOnlyList<string>> dispatchButtonPressed,
-            Action<InputReleaseDispatch> dispatchButtonReleased,
-            Func<InputKeybindDispatch, string, IReadOnlyList<string>> dispatchKeybindPressed,
-            Action<InputKeybindReleaseDispatch> dispatchKeybindReleased)
+            Action<InputKeybindDispatch, string> dispatchKeybindPressed)
         {
             InputAudienceSnapshot audience = FreezeAudience(requestedAudience);
             RearmRestoredRegistrations(audience, buttonSamples);
-            int sampled = 0;
-            int pressedCount = 0;
-            int releasedCount = 0;
-            int keybindPressedCount = 0;
-            int keybindReleasedCount = 0;
             sampledFrameButtons.Clear();
 
             for (int sampleIndex = 0; sampleIndex < buttonSamples.Count; sampleIndex++)
@@ -422,7 +276,6 @@ namespace DTMAPI.Core.Services
                 if (button.Length == 0 || !sampledFrameButtons.Add(button))
                     continue;
 
-                sampled++;
                 bool isDownNow = sample.IsDownNow;
                 bool wasDown = down.Contains(button);
                 bool pressedNow = sample.PressedEdge || (isDownNow && !wasDown);
@@ -434,58 +287,14 @@ namespace DTMAPI.Core.Services
                     down.Remove(button);
 
                 if (pressedNow)
-                {
                     pressed.Add(button);
-                    if (TryResolveButtonDispatch(button, audience, out string targetOwnerId) &&
-                        !IsButtonSuppressedForDispatch(button, audience, targetOwnerId))
-                    {
-                        IReadOnlyList<string> receipt = dispatchButtonPressed(new InputButtonDispatch(button, targetOwnerId));
-                        if (receipt.Count > 0)
-                            buttonPressRecipients[button] = receipt;
-                        pressedCount++;
-                    }
-                }
-
                 if (releasedNow)
                 {
                     released.Add(button);
                     ClearNeutralRequirementsForReleasedButton(button);
                 }
 
-                if (releasedNow && buttonPressRecipients.TryGetValue(button, out IReadOnlyList<string> buttonRecipientOwnerIds))
-                {
-                    dispatchButtonReleased.Invoke(new InputReleaseDispatch(button, buttonRecipientOwnerIds, string.Empty));
-                    for (int ownerIndex = 0; ownerIndex < buttonRecipientOwnerIds.Count; ownerIndex++)
-                        settlementReleasedByOwnerButton.Add(MakeOwnerButtonKey(buttonRecipientOwnerIds[ownerIndex], button));
-                    settlementReleasedButtons.Add(button);
-                    buttonPressRecipients.Remove(button);
-                    releasedCount++;
-                }
-                else if (releasedNow && wasDown &&
-                    TryResolveButtonDispatch(button, audience, out string releaseTargetOwnerId) &&
-                    !IsButtonSuppressedForDispatch(button, audience, releaseTargetOwnerId))
-                {
-                    dispatchButtonReleased.Invoke(new InputReleaseDispatch(button, Array.Empty<string>(), releaseTargetOwnerId));
-                    releasedCount++;
-                }
             }
-
-            inactiveRegistrationKeysFrame.Clear();
-            foreach (KeyValuePair<string, PressedKeybind> pair in pressedKeybinds)
-            {
-                EvaluateKeybindState(pair.Value.Keybinds, out bool ledgerDown, out _, out _);
-                if (ledgerDown)
-                    continue;
-                dispatchKeybindReleased.Invoke(new InputKeybindReleaseDispatch(
-                    pair.Value.ToDispatch(),
-                    pair.Value.RecipientOwnerIds,
-                    string.Empty));
-                settlementReleasedKeybinds.Add(pair.Key);
-                inactiveRegistrationKeysFrame.Add(pair.Key);
-                keybindReleasedCount++;
-            }
-            foreach (string settledKey in inactiveRegistrationKeysFrame)
-                pressedKeybinds.Remove(settledKey);
 
             activeRegistrationKeysFrame.Clear();
             foreach (InputRegistrationState registration in registrationsByKey.Values)
@@ -502,7 +311,7 @@ namespace DTMAPI.Core.Services
                 if (!registration.Keybinds.IsBound)
                     continue;
 
-                EvaluateKeybindState(registration.Keybinds, out bool isDownNow, out bool isPressedNow, out bool isReleasedNow);
+                EvaluateKeybindState(registration.Keybinds, out bool isDownNow, out bool isPressedNow);
                 bool requiresNeutral = keybindRequiresNeutral.Contains(registration.Key);
                 if (requiresNeutral && !isDownNow)
                 {
@@ -518,10 +327,8 @@ namespace DTMAPI.Core.Services
                 else
                     keybindDown.Remove(registration.Key);
 
-                bool pressedDispatched = false;
                 if (!requiresNeutral &&
                     (isPressedNow || (isDownNow && !wasDown)) &&
-                    registration.DispatchKeybindEvents &&
                     !IsSuppressedForOwner(registration.OwnerId, registration.Keybinds, audience))
                 {
                     keybindPressed.Add(registration.Key);
@@ -531,35 +338,7 @@ namespace DTMAPI.Core.Services
                         registration.Keybinds,
                         FindTriggerButton(registration.Keybinds));
                     string targetOwnerId = audience.Mode == InputAudienceMode.OwnerModal ? audience.OwnerId : string.Empty;
-                    IReadOnlyList<string> receipt = dispatchKeybindPressed(keybindDispatch, targetOwnerId);
-                    if (receipt.Count > 0)
-                    {
-                        pressedKeybinds[registration.Key] = new PressedKeybind(
-                            registration.OwnerId,
-                            registration.Id,
-                            registration.Keybinds,
-                            keybindDispatch.TriggerButton,
-                            receipt);
-                    }
-                    keybindPressedCount++;
-                    pressedDispatched = true;
-                }
-
-                if (!isDownNow && (isReleasedNow || wasDown) && (wasDown || pressedDispatched) &&
-                    !pressedKeybinds.ContainsKey(registration.Key) &&
-                    !settlementReleasedKeybinds.Contains(registration.Key))
-                {
-                    keybindReleased.Add(registration.Key);
-                    if (registration.DispatchKeybindEvents && !IsSuppressedForOwner(registration.OwnerId, registration.Keybinds, audience))
-                    {
-                        string targetOwnerId = audience.Mode == InputAudienceMode.OwnerModal ? audience.OwnerId : string.Empty;
-                        dispatchKeybindReleased.Invoke(new InputKeybindReleaseDispatch(new InputKeybindDispatch(
-                            registration.OwnerId,
-                            registration.Id,
-                            registration.Keybinds,
-                            FindTriggerButton(registration.Keybinds)), Array.Empty<string>(), targetOwnerId));
-                        keybindReleasedCount++;
-                    }
+                    dispatchKeybindPressed(keybindDispatch, targetOwnerId);
                 }
             }
 
@@ -575,7 +354,6 @@ namespace DTMAPI.Core.Services
                 keybindDown.Remove(inactiveKey);
             }
 
-            return new InputFrameResult(sampled, pressedCount, releasedCount, keybindPressedCount, keybindReleasedCount);
         }
 
         public int RemoveOwner(string ownerId)
@@ -616,10 +394,6 @@ namespace DTMAPI.Core.Services
             suppressed.Clear();
             suppressedByOwner.Clear();
             keybindPressed.Clear();
-            keybindReleased.Clear();
-            settlementReleasedByOwnerButton.Clear();
-            settlementReleasedButtons.Clear();
-            settlementReleasedKeybinds.Clear();
             frameAudience = null;
             CommitLocalSnapshotRequests();
         }
@@ -633,16 +407,11 @@ namespace DTMAPI.Core.Services
             suppressedByOwner.Clear();
             keybindDown.Clear();
             keybindPressed.Clear();
-            keybindReleased.Clear();
-            settlementReleasedByOwnerButton.Clear();
-            settlementReleasedButtons.Clear();
-            settlementReleasedKeybinds.Clear();
             frameAudience = null;
             lastCompletedAudience = null;
             ClearLocalSnapshotState();
         }
 
-        public DtmButtonState GetState(DtmButton button) => GetStateForOwner(GlobalOwnerId, button);
         public bool IsDown(string button) => IsDownForOwner(GlobalOwnerId, DtmButton.Parse(button));
         public bool IsDown(DtmButton button) => IsDownForOwner(GlobalOwnerId, button);
         public bool WasPressed(string button) => WasPressedForOwner(GlobalOwnerId, DtmButton.Parse(button));
@@ -682,19 +451,16 @@ namespace DTMAPI.Core.Services
                  suppressedByOwner.Contains(MakeOwnerButtonKey(audience.OwnerId, normalized)));
         }
 
-        private void EvaluateKeybindState(DtmKeybindList keybinds, out bool isDownNow, out bool isPressedNow, out bool isReleasedNow)
+        private void EvaluateKeybindState(DtmKeybindList keybinds, out bool isDownNow, out bool isPressedNow)
         {
             isDownNow = false;
             isPressedNow = false;
-            isReleasedNow = false;
             for (int keybindIndex = 0; keybindIndex < keybinds.KeybindCount; keybindIndex++)
             {
                 DtmKeybind keybind = keybinds.GetKeybindAt(keybindIndex);
                 bool chordDown = true;
                 bool chordPressedEligible = true;
-                bool chordReleasedEligible = true;
                 bool chordPressed = false;
-                bool chordReleased = false;
                 for (int index = 0; index < keybind.ButtonCount; index++)
                 {
                     string button = keybind.GetButtonAt(index).Id;
@@ -703,16 +469,12 @@ namespace DTMAPI.Core.Services
                     bool buttonReleased = ContainsPhysicalState(released, button);
                     chordDown &= buttonDown;
                     chordPressed |= buttonPressed;
-                    chordReleased |= buttonReleased;
                     if (!buttonPressed && !buttonDown && !buttonReleased)
                         chordPressedEligible = false;
-                    if (!buttonReleased && !buttonDown && !buttonPressed)
-                        chordReleasedEligible = false;
                 }
 
                 isDownNow |= chordDown;
                 isPressedNow |= chordPressed && chordPressedEligible;
-                isReleasedNow |= chordReleased && chordReleasedEligible;
             }
         }
 
@@ -729,94 +491,34 @@ namespace DTMAPI.Core.Services
             return false;
         }
 
-        public IReadOnlyList<string> GetSuppressedButtons() => GetSuppressedButtonsForOwner(GlobalOwnerId);
-
-        private IReadOnlyList<string> GetSuppressedButtonsForOwner(string ownerId)
-        {
-            InputAudienceSnapshot audience = GetQueryAudience();
-            if (audience.Mode != InputAudienceMode.OwnerModal ||
-                !audience.OwnerId.Equals(NormalizeOwner(ownerId), StringComparison.OrdinalIgnoreCase))
-                return suppressed.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray();
-
-            string prefix = NormalizeOwner(ownerId) + "\n";
-            return suppressed
-                .Concat(suppressedByOwner
-                    .Where(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                    .Select(key => key.Substring(prefix.Length)))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-        }
-
         private static string NormalizeButton(string button)
         {
             return DtmButton.Normalize(button);
         }
 
-        private void RegisterButtonForOwner(string ownerId, string button)
-        {
-            string normalized = NormalizeButton(button);
-            ownerId = NormalizeOwner(ownerId);
-            if (normalized.Length == 0)
-                return;
-
-            RegisterKeybindForOwner(ownerId, "legacy:" + normalized, new DtmKeybindList(new[] { new DtmKeybind(new[] { DtmButton.Parse(normalized) }) }), DtmInputScope.Gameplay, dispatchKeybindEvents: false);
-        }
-
-        private void UnregisterButtonForOwner(string ownerId, string button)
-        {
-            string normalized = NormalizeButton(button);
-            ownerId = NormalizeOwner(ownerId);
-            if (normalized.Length == 0)
-                return;
-
-            DisposeRegistration(MakeRegistrationKey(ownerId, "legacy:" + normalized));
-        }
-
-        private DtmButtonState GetStateForOwner(string ownerId, DtmButton button)
-        {
-            ObserveLocalSnapshotButtonForOwnerIfAllowed(ownerId, button);
-            return new DtmButtonState(
-                button,
-                IsOwnerVisibleButtonState(ownerId, button, down, includeSettlementRelease: false),
-                IsOwnerVisibleButtonState(ownerId, button, pressed, includeSettlementRelease: false),
-                IsOwnerVisibleButtonState(ownerId, button, released, includeSettlementRelease: true));
-        }
-
         private bool IsDownForOwner(string ownerId, DtmButton button)
         {
             ObserveLocalSnapshotButtonForOwnerIfAllowed(ownerId, button);
-            return IsOwnerVisibleButtonState(ownerId, button, down, includeSettlementRelease: false);
+            return IsOwnerVisibleButtonState(ownerId, button, down);
         }
 
         private bool WasPressedForOwner(string ownerId, DtmButton button)
         {
             ObserveLocalSnapshotButtonForOwnerIfAllowed(ownerId, button);
-            return IsOwnerVisibleButtonState(ownerId, button, pressed, includeSettlementRelease: false);
+            return IsOwnerVisibleButtonState(ownerId, button, pressed);
         }
 
         private bool WasReleasedForOwner(string ownerId, DtmButton button)
         {
             ObserveLocalSnapshotButtonForOwnerIfAllowed(ownerId, button);
-            return IsOwnerVisibleButtonState(ownerId, button, released, includeSettlementRelease: true);
+            return IsOwnerVisibleButtonState(ownerId, button, released);
         }
 
-        private bool IsOwnerVisibleButtonState(string ownerId, DtmButton button, HashSet<string> physicalState, bool includeSettlementRelease)
+        private bool IsOwnerVisibleButtonState(string ownerId, DtmButton button, HashSet<string> physicalState)
         {
             if (!button.IsBound)
                 return false;
             ownerId = NormalizeOwner(ownerId);
-            if (includeSettlementRelease && ContainsPhysicalState(settlementReleasedButtons, button.Id))
-            {
-                foreach (string releasedButton in settlementReleasedButtons)
-                {
-                    if (PhysicalButtonsConflict(button.Id, releasedButton) &&
-                        settlementReleasedByOwnerButton.Contains(MakeOwnerButtonKey(ownerId, releasedButton)))
-                        return true;
-                }
-                return false;
-            }
-
             InputAudienceSnapshot audience = GetQueryAudience();
             if (!IsButtonVisibleToOwner(ownerId, button.Id, audience))
                 return false;
@@ -985,7 +687,7 @@ namespace DTMAPI.Core.Services
                 localSnapshotVersion++;
         }
 
-        private IInputRegistration RegisterKeybindForOwner(string ownerId, string id, DtmKeybindList keybinds, DtmInputScope scope, bool dispatchKeybindEvents = true, Action? ensureOwnerActive = null)
+        private IInputRegistration RegisterKeybindForOwner(string ownerId, string id, DtmKeybindList keybinds, DtmInputScope scope, Action? ensureOwnerActive = null)
         {
             ownerId = NormalizeOwner(ownerId);
             id = NormalizeRegistrationId(id);
@@ -994,13 +696,13 @@ namespace DTMAPI.Core.Services
             {
                 registration = new InputRegistrationState(this, ownerId, id, ensureOwnerActive ?? (() => { }));
                 registrationsByKey[key] = registration;
+                TrackEntryRegistration?.Invoke(ownerId, registration.Handle.Dispose);
             }
             else if (ensureOwnerActive != null)
             {
                 registration.EnsureOwnerActive = ensureOwnerActive;
             }
 
-            registration.DispatchKeybindEvents = dispatchKeybindEvents;
             UpdateRegistration(registration, keybinds ?? DtmKeybindList.None, scope);
             return registration.Handle;
         }
@@ -1024,7 +726,6 @@ namespace DTMAPI.Core.Services
             registration.Disposed = false;
             keybindDown.Remove(registration.Key);
             keybindPressed.Remove(registration.Key);
-            keybindReleased.Remove(registration.Key);
             if (wasRegistered)
             {
                 MarkOwnerRequiresNeutral(registration.OwnerId, previousButtonIds);
@@ -1044,9 +745,7 @@ namespace DTMAPI.Core.Services
             registrationsByKey.Remove(registrationKey);
             keybindDown.Remove(registrationKey);
             keybindPressed.Remove(registrationKey);
-            keybindReleased.Remove(registrationKey);
             keybindRequiresNeutral.Remove(registrationKey);
-            pressedKeybinds.Remove(registrationKey);
             registryVersion++;
             registration.Disposed = true;
         }
@@ -1060,15 +759,6 @@ namespace DTMAPI.Core.Services
             }
             ownerKeys.Add(registration.Key);
 
-            foreach (string button in registration.ButtonIds)
-            {
-                if (!registrationKeysByButton.TryGetValue(button, out HashSet<string> buttonKeys))
-                {
-                    buttonKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    registrationKeysByButton[button] = buttonKeys;
-                }
-                buttonKeys.Add(registration.Key);
-            }
         }
 
         private void RemoveIndexes(InputRegistrationState registration)
@@ -1080,17 +770,6 @@ namespace DTMAPI.Core.Services
                     registrationKeysByOwner.Remove(registration.OwnerId);
             }
 
-            foreach (string button in registration.ButtonIds)
-            {
-                    if (registrationKeysByButton.TryGetValue(button, out HashSet<string> buttonKeys))
-                {
-                    buttonKeys.Remove(registration.Key);
-                    if (buttonKeys.Count == 0)
-                    {
-                        registrationKeysByButton.Remove(button);
-                    }
-                }
-            }
         }
 
         private string[] GetCachedActiveButtons(DtmInputScope currentScope)
@@ -1249,28 +928,6 @@ namespace DTMAPI.Core.Services
             return ScopeMatches(registration.Scope, audience.EffectiveScope);
         }
 
-        private bool TryResolveButtonDispatch(
-            string button,
-            InputAudienceSnapshot audience,
-            out string targetOwnerId)
-        {
-            targetOwnerId = string.Empty;
-            if (audience.Mode == InputAudienceMode.PlatformModal)
-                return false;
-
-            foreach (InputRegistrationState registration in registrationsByKey.Values)
-            {
-                if (!IsRegistrationEligible(registration, audience) ||
-                    !RegistrationContainsPhysicalButton(registration, button) ||
-                    RequiresNeutral(registration.OwnerId, button))
-                    continue;
-                if (audience.Mode == InputAudienceMode.OwnerModal)
-                    targetOwnerId = audience.OwnerId;
-                return true;
-            }
-            return false;
-        }
-
         private bool IsButtonVisibleToOwner(string ownerId, string button, InputAudienceSnapshot audience)
         {
             if (audience.Mode == InputAudienceMode.PlatformModal)
@@ -1315,15 +972,6 @@ namespace DTMAPI.Core.Services
                 if (sampleButtonsSet.Add(button))
                     sampleButtonsBuffer.Add(button);
             }
-        }
-
-        private bool IsButtonSuppressedForDispatch(string button, InputAudienceSnapshot audience, string targetOwnerId)
-        {
-            if (suppressed.Contains(button))
-                return true;
-            return audience.Mode == InputAudienceMode.OwnerModal &&
-                targetOwnerId.Length > 0 &&
-                suppressedByOwner.Contains(MakeOwnerButtonKey(targetOwnerId, button));
         }
 
         private bool IsSuppressedForOwner(string ownerId, string button, InputAudienceSnapshot audience)
@@ -1460,38 +1108,7 @@ namespace DTMAPI.Core.Services
             ownerId = NormalizeOwner(ownerId);
             requiresNeutralByOwner.Remove(ownerId);
             suppressedByOwner.RemoveWhere(key => key.StartsWith(ownerId + "\n", StringComparison.OrdinalIgnoreCase));
-            settlementReleasedByOwnerButton.RemoveWhere(key => key.StartsWith(ownerId + "\n", StringComparison.OrdinalIgnoreCase));
 
-            foreach (string button in buttonPressRecipients.Keys.ToArray())
-            {
-                IReadOnlyList<string> filtered = FilterRecipients(buttonPressRecipients[button], ownerId);
-                if (filtered.Count > 0)
-                    buttonPressRecipients[button] = filtered;
-                else
-                    buttonPressRecipients.Remove(button);
-            }
-            foreach (string key in pressedKeybinds.Keys.ToArray())
-            {
-                PressedKeybind ledger = pressedKeybinds[key];
-                if (ledger.OwnerId.Equals(ownerId, StringComparison.OrdinalIgnoreCase))
-                {
-                    pressedKeybinds.Remove(key);
-                    continue;
-                }
-                IReadOnlyList<string> filtered = FilterRecipients(ledger.RecipientOwnerIds, ownerId);
-                if (filtered.Count > 0)
-                    pressedKeybinds[key] = ledger.WithRecipients(filtered);
-                else
-                    pressedKeybinds.Remove(key);
-            }
-        }
-
-        private static IReadOnlyList<string> FilterRecipients(IReadOnlyList<string> receipt, string removedOwnerId)
-        {
-            string[] remaining = receipt
-                .Where(owner => !owner.Equals(removedOwnerId, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-            return remaining;
         }
 
         private static string MakeOwnerButtonKey(string ownerId, string button) =>
@@ -1585,38 +1202,6 @@ namespace DTMAPI.Core.Services
             return string.IsNullOrWhiteSpace(ownerId) ? "unknown" : ownerId.Trim();
         }
 
-        private sealed class PressedKeybind
-        {
-            public PressedKeybind(
-                string ownerId,
-                string keybindId,
-                DtmKeybindList keybinds,
-                string triggerButton,
-                IReadOnlyList<string> receipt)
-            {
-                OwnerId = ownerId;
-                KeybindId = keybindId;
-                Keybinds = keybinds;
-                TriggerButton = triggerButton;
-                RecipientOwnerIds = receipt;
-                IReadOnlyList<string> buttonIds = keybinds.GetButtonIds();
-                ButtonIds = buttonIds as string[] ?? buttonIds.ToArray();
-            }
-
-            public string OwnerId { get; }
-            public string KeybindId { get; }
-            public DtmKeybindList Keybinds { get; }
-            public string TriggerButton { get; }
-            public IReadOnlyList<string> RecipientOwnerIds { get; }
-            public string[] ButtonIds { get; }
-
-            public InputKeybindDispatch ToDispatch() =>
-                new InputKeybindDispatch(OwnerId, KeybindId, Keybinds, TriggerButton);
-
-            public PressedKeybind WithRecipients(IReadOnlyList<string> receipt) =>
-                new PressedKeybind(OwnerId, KeybindId, Keybinds, TriggerButton, receipt);
-        }
-
         private sealed class InputRegistrationState
         {
             public InputRegistrationState(InputService input, string ownerId, string id, Action ensureOwnerActive)
@@ -1634,7 +1219,6 @@ namespace DTMAPI.Core.Services
             public DtmKeybindList Keybinds { get; set; } = DtmKeybindList.None;
             public string[] ButtonIds { get; set; } = Array.Empty<string>();
             public DtmInputScope Scope { get; set; } = DtmInputScope.Gameplay;
-            public bool DispatchKeybindEvents { get; set; } = true;
             public bool Disposed { get; set; }
             public Action EnsureOwnerActive { get; set; }
             public InputRegistrationHandle Handle { get; }
@@ -1686,12 +1270,8 @@ namespace DTMAPI.Core.Services
                 this.ensureOwnerActive = ensureOwnerActive;
             }
 
-            public void RegisterButton(string button) { ensureOwnerActive(); input.RegisterButtonForOwner(ownerId, button); }
-            public void UnregisterButton(string button) { input.UnregisterButtonForOwner(ownerId, button); }
             public IInputRegistration RegisterKeybind(string id, string keybindText, DtmInputScope scope = DtmInputScope.Gameplay) { ensureOwnerActive(); return input.RegisterKeybindForOwner(ownerId, id, DtmKeybindList.Parse(keybindText), scope, ensureOwnerActive: ensureOwnerActive); }
             public IInputRegistration RegisterKeybind(string id, DtmKeybindList keybinds, DtmInputScope scope = DtmInputScope.Gameplay) { ensureOwnerActive(); return input.RegisterKeybindForOwner(ownerId, id, keybinds, scope, ensureOwnerActive: ensureOwnerActive); }
-            public IReadOnlyList<string> GetRegisteredButtons() { ensureOwnerActive(); return input.GetRegisteredButtons(); }
-            public DtmButtonState GetState(DtmButton button) { ensureOwnerActive(); return input.GetStateForOwner(ownerId, button); }
             public bool IsDown(string button) { ensureOwnerActive(); return input.IsDownForOwner(ownerId, DtmButton.Parse(button)); }
             public bool IsDown(DtmButton button) { ensureOwnerActive(); return input.IsDownForOwner(ownerId, button); }
             public bool WasPressed(string button) { ensureOwnerActive(); return input.WasPressedForOwner(ownerId, DtmButton.Parse(button)); }
@@ -1701,26 +1281,7 @@ namespace DTMAPI.Core.Services
             public bool IsKeybindDown(string id) { ensureOwnerActive(); return input.IsKeybindDownForOwner(ownerId, id); }
             public bool WasKeybindPressed(string id) { ensureOwnerActive(); return input.WasKeybindPressedForOwner(ownerId, id); }
             public void Suppress(string button) { ensureOwnerActive(); input.SuppressForOwner(ownerId, button); }
-            public IReadOnlyList<string> GetSuppressedButtons() { ensureOwnerActive(); return input.GetSuppressedButtonsForOwner(ownerId); }
         }
-    }
-
-    internal readonly struct InputFrameResult
-    {
-        public InputFrameResult(int sampledButtons, int pressedEvents, int releasedEvents, int keybindPressedEvents, int keybindReleasedEvents)
-        {
-            SampledButtons = sampledButtons;
-            PressedEvents = pressedEvents;
-            ReleasedEvents = releasedEvents;
-            KeybindPressedEvents = keybindPressedEvents;
-            KeybindReleasedEvents = keybindReleasedEvents;
-        }
-
-        public int SampledButtons { get; }
-        public int PressedEvents { get; }
-        public int ReleasedEvents { get; }
-        public int KeybindPressedEvents { get; }
-        public int KeybindReleasedEvents { get; }
     }
 
     internal sealed class InputKeybindDispatch
@@ -1739,37 +1300,23 @@ namespace DTMAPI.Core.Services
         public string TriggerButton { get; }
     }
 
+    // Mod 设置页的三页。
     public enum DtmOverlayPage
     {
-        Status,
-        Mods,
         Config,
-        Errors,
-        Hooks,
-        Features,
+        Mods,
         Logs
     }
 
     public sealed partial class UiRuntimeService : IUiHelper
     {
         private readonly Func<string> exportLogs;
-        private readonly Action<string> opened;
-        private readonly Action<string> closed;
         private readonly Action<string, string, string>? recordError;
-        private readonly Action<string, LogLevel>? log;
 
-        public UiRuntimeService(
-            Func<string> exportLogs,
-            Action<string> opened,
-            Action<string> closed,
-            Action<string, string, string>? recordError = null,
-            Action<string, LogLevel>? log = null)
+        public UiRuntimeService(Func<string> exportLogs, Action<string, string, string>? recordError = null)
         {
             this.exportLogs = exportLogs;
-            this.opened = opened;
-            this.closed = closed;
             this.recordError = recordError;
-            this.log = log;
         }
 
         internal IUiHelper CreateOwnerBound(string ownerId, Action ensureRuntimeThread, Action ensureOwnerActive)
@@ -1784,64 +1331,46 @@ namespace DTMAPI.Core.Services
         }
 
         public bool IsOpen { get; private set; }
-        public DtmOverlayPage CurrentPage { get; private set; } = DtmOverlayPage.Status;
+        public DtmOverlayPage CurrentPage { get; private set; } = DtmOverlayPage.Config;
         public string ActiveMenuId { get; private set; } = string.Empty;
         internal string ActiveMenuOwnerId { get; private set; } = string.Empty;
         internal long OverlaySessionSequence { get; private set; }
-        public string LastExportPath { get; private set; } = string.Empty;
         public string? RequestedConfigUniqueId { get; private set; }
         public string InputContext { get; private set; } = "Unknown";
         public bool CanDrawOverlay { get; private set; } = true;
         public bool GameplayHotkeysAllowed { get; private set; } = true;
         public string DrawBoundaryReason { get; private set; } = string.Empty;
         public bool BlocksGameplayHotkeys => IsOpen || !GameplayHotkeysAllowed;
-        internal DtmManagerRuntimeModelProvider? ManagerModelProvider { get; set; }
-        internal DtmManagerViewModel? CurrentManagerModel { get; private set; }
-        internal DtmManagerReportExportResult? LastManagerReportExport { get; private set; }
-        internal DtmManagerCopySummaryResult? LastManagerSummaryCopy { get; private set; }
-        internal string LastManagerRefreshError { get; private set; } = string.Empty;
-
         public void Toggle()
         {
             if (IsOpen)
                 Close();
             else
-                Open(DtmOverlayPage.Status);
+                Open(DtmOverlayPage.Config);
         }
 
         public void Close()
         {
             if (!IsOpen)
                 return;
-            string menuId = string.IsNullOrWhiteSpace(ActiveMenuId) ? "DTMAPI." + CurrentPage : ActiveMenuId;
             IsOpen = false;
             ActiveMenuId = string.Empty;
             ActiveMenuOwnerId = string.Empty;
-            closed(menuId);
         }
 
-        public void OpenDtmApiStatusPage() => Open(DtmOverlayPage.Status);
-        public void OpenModListPage() => Open(DtmOverlayPage.Mods);
         public void OpenConfigPage(string? uniqueId = null)
         {
             RequestedConfigUniqueId = uniqueId;
             Open(DtmOverlayPage.Config);
         }
-        public void OpenErrorPage() => Open(DtmOverlayPage.Errors);
-        public void OpenHookStatusPage() => Open(DtmOverlayPage.Hooks);
-        public void OpenFeatureStatusPage() => Open(DtmOverlayPage.Features);
-        public void OpenLogsPage() => Open(DtmOverlayPage.Logs);
         public void SetPage(DtmOverlayPage page) => Open(page);
 
         public void OpenCustomMenu(string menuId)
         {
-            bool wasOpen = IsOpen;
             OverlaySessionSequence++;
             ActiveMenuId = string.IsNullOrWhiteSpace(menuId) ? "DTMAPI.Custom" : menuId.Trim();
             ActiveMenuOwnerId = string.Empty;
             IsOpen = true;
-            if (!wasOpen)
-                opened(ActiveMenuId);
         }
 
         internal bool TryOpenOwnerBoundCustomMenu(string menuId, string ownerId)
@@ -1893,91 +1422,27 @@ namespace DTMAPI.Core.Services
             DrawBoundaryReason = reason ?? string.Empty;
         }
 
+        // 写文件是出错边界：导出失败时记下来，返回空路径。
         public string ExportLogs()
         {
             try
             {
-                if (ManagerModelProvider != null)
-                {
-                    LastManagerReportExport = ManagerModelProvider.ExportReportAndRefresh();
-                    CurrentManagerModel = LastManagerReportExport.RefreshedModel;
-                    LastExportPath = LastManagerReportExport.ExportedReportPath;
-                }
-                else
-                {
-                    LastExportPath = exportLogs() ?? string.Empty;
-                }
+                return exportLogs();
             }
             catch (Exception ex)
             {
-                LastExportPath = string.Empty;
-                LastManagerReportExport = DtmManagerReportExportResult.FromFailure(ex, CurrentManagerModel);
-                RecordManagerUiFailure("ExportLogs", ex);
+                recordError?.Invoke("DTMAPI", "导出日志失败。", ex.ToString());
+                return string.Empty;
             }
-
-            CurrentPage = DtmOverlayPage.Logs;
-            Open(DtmOverlayPage.Logs);
-            return LastExportPath;
         }
 
         private void Open(DtmOverlayPage page)
         {
-            bool wasOpen = IsOpen;
             OverlaySessionSequence++;
             CurrentPage = page;
             ActiveMenuId = "DTMAPI." + page;
             ActiveMenuOwnerId = string.Empty;
             IsOpen = true;
-            RefreshDtmManagerModel();
-            if (!wasOpen)
-                opened(ActiveMenuId);
-        }
-
-        internal void RefreshDtmManagerModel()
-        {
-            if (ManagerModelProvider == null)
-                return;
-
-            try
-            {
-                CurrentManagerModel = ManagerModelProvider.GetCurrentModel();
-                LastManagerRefreshError = string.Empty;
-            }
-            catch (Exception ex)
-            {
-                LastManagerRefreshError = ex.GetType().Name + ": " + ex.Message;
-                RecordManagerUiFailure("RefreshDtmManagerModel", ex);
-            }
-        }
-
-        internal DtmManagerCopySummaryResult CopyManagerSummary(Func<string, bool> copyText)
-        {
-            string summary = ManagerPageRowFormatter.FormatStatusSummary(CurrentManagerModel, LastManagerRefreshError, LastManagerReportExport);
-            try
-            {
-                bool copied = copyText != null && copyText(summary);
-                LastManagerSummaryCopy = copied
-                    ? DtmManagerCopySummaryResult.FromCopied(summary)
-                    : DtmManagerCopySummaryResult.FromUnavailable(summary, "Clipboard unavailable.");
-            }
-            catch (Exception ex)
-            {
-                LastManagerSummaryCopy = DtmManagerCopySummaryResult.FromUnavailable(summary, ex.GetType().Name + ": " + ex.Message);
-            }
-
-            if (LastManagerSummaryCopy.Copied)
-                log?.Invoke("Manager UI Copy Summary copied.", LogLevel.Info);
-            else
-                log?.Invoke("Manager UI Copy Summary unavailable; summary text retained in runtime log. " + LastManagerSummaryCopy.Text, LogLevel.Warn);
-
-            return LastManagerSummaryCopy;
-        }
-
-        private void RecordManagerUiFailure(string operation, Exception exception)
-        {
-            string message = "Manager UI " + operation + " failed.";
-            recordError?.Invoke("DTMAPI.ManagerUI", message, exception.ToString());
-            log?.Invoke(message + " " + exception.GetType().Name + ": " + exception.Message, LogLevel.Warn);
         }
 
         private sealed class OwnerBoundUiHelper :
@@ -2033,20 +1498,6 @@ namespace DTMAPI.Core.Services
                     ownerId);
             }
 
-            public void OpenDtmApiStatusPage()
-            {
-                ensureRuntimeThread();
-                ensureOwnerActive();
-                inner.OpenDtmApiStatusPage();
-            }
-
-            public void OpenModListPage()
-            {
-                ensureRuntimeThread();
-                ensureOwnerActive();
-                inner.OpenModListPage();
-            }
-
             public void OpenConfigPage(string? uniqueId = null)
             {
                 ensureRuntimeThread();
@@ -2054,26 +1505,6 @@ namespace DTMAPI.Core.Services
                 inner.OpenConfigPage(uniqueId);
             }
 
-            public void OpenErrorPage()
-            {
-                ensureRuntimeThread();
-                ensureOwnerActive();
-                inner.OpenErrorPage();
-            }
-
-            public void OpenHookStatusPage()
-            {
-                ensureRuntimeThread();
-                ensureOwnerActive();
-                inner.OpenHookStatusPage();
-            }
-
-            public string ExportLogs()
-            {
-                ensureRuntimeThread();
-                ensureOwnerActive();
-                return inner.ExportLogs();
-            }
         }
     }
 }

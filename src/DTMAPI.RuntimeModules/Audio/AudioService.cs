@@ -11,8 +11,8 @@ namespace DTMAPI.AudioContent.Hosting
     internal interface IAudioSourceReference
     {
         string Key { get; }
-        OwnerDataResult<long> GetLength();
-        OwnerDataResult<byte[]> ReadBytes(int maximumBytes);
+        PackageFileResult<long> GetLength();
+        PackageFileResult<byte[]> ReadBytes(int maximumBytes);
     }
     internal interface IAudioStreamingSourceReference : IAudioSourceReference { PackageResourceReference? StreamingResource { get; } }
     internal interface IAudioStreamingBackend { void ConfigureStreaming(string cacheDirectory); }
@@ -81,7 +81,6 @@ namespace DTMAPI.AudioContent
         {
             context = value;
             context.RegisterApi<IAudioContentApi>(owner => new Facade(this, owner));
-            context.PublishStatus("NotRequested", "playback resources=0");
         }
         public void BeginClose() { closed = true; }
         public RuntimeModuleCleanup TryClose()
@@ -108,15 +107,14 @@ namespace DTMAPI.AudioContent
         {
             if (backend == null || owners.Any(owner => backend.CountOwnerResources(owner) != 0)) return;
             if (backend is IAudioDemandBackend demand) demand.SetDemand(false);
-            context.PublishStatus("Idle", "registered demand=0; native callbacks may still be draining");
         }
         private sealed class SourceReference : IAudioStreamingSourceReference
         {
             internal SourceReference(string key, PackageResourceReference reference) { Key = key; StreamingResource = reference; }
             public string Key { get; }
             public PackageResourceReference StreamingResource { get; }
-            public OwnerDataResult<long> GetLength() => new OwnerDataResult<long>(OwnerDataStatus.Found, StreamingResource.Inspect().Length);
-            public OwnerDataResult<byte[]> ReadBytes(int maximumBytes)
+            public PackageFileResult<long> GetLength() => new PackageFileResult<long>(PackageFileStatus.Found, StreamingResource.Inspect().Length);
+            public PackageFileResult<byte[]> ReadBytes(int maximumBytes)
             {
                 var metadata = StreamingResource.Inspect();
                 using (var stream = StreamingResource.Acquire(metadata, maximumBytes))
@@ -129,7 +127,7 @@ namespace DTMAPI.AudioContent
                         if (count == 0) throw new EndOfStreamException(Key);
                         offset += count;
                     }
-                    return new OwnerDataResult<byte[]>(OwnerDataStatus.Found, bytes);
+                    return new PackageFileResult<byte[]>(PackageFileStatus.Found, bytes);
                 }
             }
         }
@@ -146,7 +144,6 @@ namespace DTMAPI.AudioContent
                     .ToDictionary(path => path, path => new SourceReference(path, owner.Reference(path)), StringComparer.Ordinal);
                 foreach (var source in sources.Values) if (source.GetLength().Value <= 0) throw new InvalidDataException("AudioResourceEmpty: " + source.Key);
                 var scope = owner.CreateContribution("audio");
-                scope.UseProvider(AudioModule.ProviderId);
                 try
                 {
                     var backend = service.Backend();
@@ -154,7 +151,7 @@ namespace DTMAPI.AudioContent
                     service.owners.Add(owner.Manifest.UniqueID);
                     var registration = scope.Activate(() => new BackendRegistration(service,
                         backend.Register(owner.Manifest.UniqueID, owner.OfficialOrder, copy, path => sources[path], scope.Guard)), _ => { });
-                    service.context.PublishStatus("Active", "owner=" + owner.Manifest.UniqueID);
+                    service.context.Monitor.Log($"已注册 {owner.Manifest.UniqueID} 的音频，共 {copy.Resources.Length} 个资源。");
                     return new Registration(service, scope, registration);
                 }
                 catch

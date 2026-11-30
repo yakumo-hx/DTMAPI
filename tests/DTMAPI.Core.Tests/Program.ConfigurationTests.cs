@@ -19,7 +19,6 @@ using System.Threading;
 using DTMAPI.Abstractions;
 using DTMAPI.Core.Diagnostics;
 using DTMAPI.Core.Logging;
-using DTMAPI.Core.Manager;
 using DTMAPI.Core.Manifesting;
 using DTMAPI.Core.Runtime;
 using DTMAPI.Core.Services;
@@ -74,9 +73,6 @@ namespace DTMAPI.UnitTests
                 bool active = true;
                 IConfigHelper bound = config.CreateOwnerBound(consumer, () => { if (!active) throw new InvalidOperationException("inactive"); });
                 AssertThrows(() => bound.GetConfigPath(spoof), "Owner-bound config helper must reject another manifest.");
-                bound.RegisterMigration<HotLoadProbeConfig>(consumer, _ => { });
-                AssertThrows(() => bound.RegisterMigration<HotLoadProbeConfig>(consumer, _ => { }), "Duplicate owner/config migration registration must throw.");
-                Assert(config.RemoveOwner(consumer.UniqueID) == 1 && config.CountOwner(consumer.UniqueID) == 0, "Config migration owner cleanup must leave zero roots.");
                 active = false;
                 AssertThrows(() => bound.GetConfigPath(consumer), "Stale config helper must reject access after owner deactivation.");
             }
@@ -163,7 +159,7 @@ namespace DTMAPI.UnitTests
             {
                 string dir = NewTempGameDir();
                 var runtime = new DtmApiRuntime(new FakeHost(dir), new ConfigMenuRegistry());
-                runtime.Start();
+                runtime.Start(string.Empty);
                 IConfigHelper config = GetConfig(runtime);
                 IManifest manifest = new ManifestModel
                 {
@@ -179,7 +175,7 @@ namespace DTMAPI.UnitTests
                 SampleConfig restored = config.ReadConfig<SampleConfig>(manifest);
                 Assert(restored.Enabled && restored.Count == 7, "Bad config JSON should restore default config values.");
                 Assert(Directory.GetFiles(Path.GetDirectoryName(path) ?? ".", Path.GetFileName(path) + ".invalid-*.bak").Length == 1, "Bad config JSON should be backed up.");
-                Assert(runtime.CreateSnapshot().Errors.Any(e => e.Owner == manifest.UniqueID && e.Message.Contains("配置 JSON 损坏")), "Bad config JSON should be diagnosed.");
+                Assert(runtime.Diagnostics.GetErrors().Any(e => e.Owner == manifest.UniqueID && e.Message.Contains("配置 JSON 损坏")), "Bad config JSON should be diagnosed.");
 
                 restored.Count = 11;
                 config.WriteConfig(manifest, restored);
@@ -389,6 +385,7 @@ namespace DTMAPI.UnitTests
             Assert(page.Items[5].TrySetPendingValue("F9", out _), "Keybind option should accept repeated captured keys.");
             string conflict = menu.GetKeybindConflicts(manifest.UniqueID).Single();
             Assert(conflict.StartsWith("按键冲突：F9", StringComparison.Ordinal), "Duplicate keybinds should be reported with Chinese-first conflict text.");
+            Assert(conflict.Contains(page.DisplayName + "「"), "Conflict text names the mod the player sees, not its internal ID.");
             bool conflictBlocked = false;
             try
             {

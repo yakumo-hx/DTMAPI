@@ -9,15 +9,17 @@ namespace Yuuka.DTMAPI.OneActionComplete
     internal sealed class OneActionEngine
     {
         private OneActionConfig policy = new OneActionConfig();
-        internal OneActionEngine(IMonitor monitor) => Monitor = monitor ?? throw new ArgumentNullException(nameof(monitor));
-        internal IMonitor Monitor { get; }
+        internal OneActionEngine(IMonitor monitor) => this.monitor = monitor;
+        private readonly IMonitor monitor;
+        internal void ReportFailure(string operation, Exception error) =>
+            monitor.LogOnce(operation, operation + ": " + error, LogLevel.Error);
 
         // Config menu edits are a draft until its Save callback applies a copy.
         internal void Configure(OneActionConfig config) => policy = config.Copy();
 
         internal ToolHit? BeginToolHit(ItemTool? tool, Collider2D? collider)
         {
-            if (tool == null || collider == null) return null;
+            if (!(policy.CompleteTrees || policy.CompleteOres || policy.CompleteGarbage || policy.CompleteWeeds) || tool == null || collider == null) return null;
             DungeonResource? resource = collider.GetComponent<DungeonResourceRenderer>()?.DungeonResource;
             return resource == null || resource.IsRemoved || resource.currentHealth <= 0 || !Matches(resource)
                 ? null : new ToolHit(resource, tool);
@@ -30,17 +32,14 @@ namespace Yuuka.DTMAPI.OneActionComplete
             // Scope the evidence to this HandleTools invocation. A zero chop
             // counter on a second target cannot reuse the first accepted hit.
             if (resource.IsRemoved || resource.currentHealth <= 0 ||
-                resource.currentHealth >= hit.Health || !Matches(resource)) return;
+                resource.currentHealth >= hit.Health) return;
 
-            int extraHits = 0;
-            int remainingBound = resource.currentHealth;
-            while (!resource.IsRemoved && resource.currentHealth > 0 && extraHits < remainingBound)
+            while (!resource.IsRemoved && resource.currentHealth > 0)
             {
                 if (!DolocAPI.HasEnoughEnergyForUsingTool()) break;
                 var data = new ResourceFellData(resource, hit.Tool, resource.PositionCenter);
                 if (!data.Valid || !data.levelMatch || data.Damage <= 0 || !DolocAPI.CostToolEnergy()) break;
                 int before = resource.currentHealth;
-                extraHits++;
                 // One native hit per payment preserves equipment bonuses,
                 // tool-specific loot and the single terminal drop/removal call.
                 resource._Fell(data);
@@ -50,6 +49,7 @@ namespace Yuuka.DTMAPI.OneActionComplete
 
         internal FillAttempt? BeginEquipmentFill()
         {
+            if (!policy.CompleteMachineFuel && !policy.CompleteFeeder) return null;
             Equipment? equipment = DolocAPI.SelectedEquipment;
             Item? item = DolocAPI.SelectedItem;
             if (equipment == null || item == null || !Matches(equipment) || !Suitable(equipment, item)) return null;
@@ -60,31 +60,18 @@ namespace Yuuka.DTMAPI.OneActionComplete
 
         internal void CompleteEquipmentFill(FillAttempt? attempt)
         {
-            if (attempt == null || !Matches(attempt.Equipment) ||
+            if (attempt == null ||
                 !(Progress(attempt.Equipment) > attempt.Progress) || Remaining(attempt.Item) >= attempt.Count) return;
 
             Equipment equipment = attempt.Equipment;
-            int consumed = 0;
-            for (int guard = 0; guard < 99 && !Full(equipment); guard++)
+            while (!Full(equipment))
             {
                 Item? selected = DolocAPI.SelectedItem;
                 if (selected == null || !Suitable(equipment, selected)) break;
                 float before = Progress(equipment);
                 if (!selected.CostSelf(out Item paidItem, false)) break;
-                consumed++;
-                try
-                {
-                    if (equipment is PowerGeneratorFuel fuel) fuel.AddFuel(paidItem.proto, true);
-                    else ((Feeder)equipment).AddFeeds(paidItem.proto);
-                }
-                catch (Exception ex)
-                {
-                    // Native fill can mutate before a rendering exception.
-                    // Inspect that state, stop, and never blindly refund a paid item.
-                    Monitor.Log("One-action fill stopped after native exception; extraConsumed=" + consumed +
-                        "; progressAdvanced=" + (Progress(equipment) > before) + "; error=" + ex.Message, LogLevel.Warn);
-                    return;
-                }
+                if (equipment is PowerGeneratorFuel fuel) fuel.AddFuel(paidItem.proto, true);
+                else ((Feeder)equipment).AddFeeds(paidItem.proto);
                 if (!(Progress(equipment) > before)) break;
             }
         }

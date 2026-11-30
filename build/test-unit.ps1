@@ -13,7 +13,7 @@ $repo = Get-RepoRoot
 $mapPath = Join-Path $repo 'tests\DTMAPI.UnitTests\suites.json'
 $map = Get-Content -LiteralPath $mapPath -Raw | ConvertFrom-Json
 if ($map.schemaVersion -ne 2) { throw "Unsupported Unit suite map: $mapPath" }
-$map.suites = @($map.suites | Where-Object { $_.runner -eq 'unit-exe' -and ((-not $_.PSObject.Properties['distribution'] -or $_.distribution -ne 'internal') -or (Test-Path -LiteralPath (Join-Path $repo $_.project) -PathType Leaf)) })
+$map.suites = @($map.suites | Where-Object { ($_.runner -eq 'unit-exe' -or ($_.runner -eq 'existing-exe-focus' -and $_.default.Count -gt 0)) -and ((-not $_.PSObject.Properties['distribution'] -or $_.distribution -ne 'internal') -or (Test-Path -LiteralPath (Join-Path $repo $_.project) -PathType Leaf)) })
 if ($NoBuild -and $BuildOnly) { throw '-NoBuild and -BuildOnly cannot be combined.' }
 
 # Validate before SDK lookup, build, dependency preparation, or test-session creation.
@@ -44,7 +44,7 @@ if ($List) {
     }
     else {
         foreach ($suite in $map.suites) {
-            [pscustomobject]@{ Suite = $suite.id; DefaultEntrypoints = @($suite.default).Count; Focus = @($suite.focuses.PSObject.Properties.Name) -join ', '; Project = $suite.project }
+            [pscustomobject]@{ Suite = $suite.id; DefaultEntrypoints = @($suite.default).Count; Focus = @($suite.focuses.PSObject.Properties | ForEach-Object { $_.Name }) -join ', '; Project = $suite.project }
         }
     }
     exit 0
@@ -57,10 +57,13 @@ if (-not $isWindowsHost -and @($selected | Where-Object { $_.Suite.platforms -no
 
 Write-Host ("Unit selection: {0}; {1} projects; {2} registered entrypoints" -f $(if ($hasFocus) { $requested } else { 'default' }), $selected.Count, ($selected | ForEach-Object { $_.Calls.Count } | Measure-Object -Sum).Sum)
 foreach ($row in $selected) { Write-Host ("  {0}: {1}" -f $row.Suite.id, $row.Suite.project) }
+function Get-SuiteBinary($suite) {
+    $assembly = if ($suite.runner -eq 'unit-exe') { 'DTMAPI.UnitTests' } else { [IO.Path]::GetFileNameWithoutExtension($suite.project) }
+    Join-Path (Split-Path (Join-Path $repo $suite.project)) "bin\$Configuration\net8.0\$assembly.dll"
+}
 if ($NoBuild) {
     foreach ($row in $selected) {
-        $projectDirectory = Split-Path (Join-Path $repo $row.Suite.project)
-        $binary = Join-Path $projectDirectory "bin\$Configuration\net8.0\DTMAPI.UnitTests.dll"
+        $binary = Get-SuiteBinary $row.Suite
         if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
             $focusCommand = if ($hasFocus) { " -Focus $requested" } else { '' }
             throw "Unit suite output missing: $binary. Build and run it with: powershell -NoProfile -File build/test-unit.ps1 -Configuration $Configuration$focusCommand"
@@ -81,8 +84,7 @@ if ($BuildOnly) { exit 0 }
 
 # -NoBuild runs existing binaries directly; dotnet run/MSBuild are never invoked.
 foreach ($row in $selected) {
-    $projectDirectory = Split-Path (Join-Path $repo $row.Suite.project)
-    $binary = Join-Path $projectDirectory "bin\$Configuration\net8.0\DTMAPI.UnitTests.dll"
+    $binary = Get-SuiteBinary $row.Suite
     if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
         $focusCommand = if ($hasFocus) { " -Focus $requested" } else { '' }
         throw "Unit suite output missing: $binary. Build and run it with: powershell -NoProfile -File build/test-unit.ps1 -Configuration $Configuration$focusCommand"
@@ -92,8 +94,16 @@ $previousFocus = [Environment]::GetEnvironmentVariable('DTMAPI_UNIT_TEST_FOCUS',
 try {
     [Environment]::SetEnvironmentVariable('DTMAPI_UNIT_TEST_FOCUS', $null, 'Process')
     foreach ($row in $selected) {
-        $projectDirectory = Split-Path (Join-Path $repo $row.Suite.project)
-        $binary = Join-Path $projectDirectory "bin\$Configuration\net8.0\DTMAPI.UnitTests.dll"
+        $binary = Get-SuiteBinary $row.Suite
+        if ($row.Suite.runner -eq 'existing-exe-focus') {
+            foreach ($call in $row.Calls) {
+                $arguments = @($binary)
+                if ($call) { $arguments += $call }
+                & $dotnet @arguments
+                if ($LASTEXITCODE -ne 0) { throw "Unit suite failed: $($row.Suite.id) $call" }
+            }
+            continue
+        }
         $arguments = @($binary)
         if ($hasFocus) { $arguments += @('--focus', $requested) }
         & $dotnet @arguments

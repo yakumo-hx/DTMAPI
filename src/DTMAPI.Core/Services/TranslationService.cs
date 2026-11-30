@@ -8,12 +8,9 @@ using DTMAPI.Abstractions;
 
 namespace DTMAPI.Core.Services
 {
-    internal sealed partial class RuntimeLanguageSource
+    internal sealed class RuntimeLanguageSource
     {
-        private static readonly TimeSpan NativeSampleInterval = TimeSpan.FromMilliseconds(250);
         private Func<string?>? nativeLanguageProvider;
-        private string cachedNativeLanguage = string.Empty;
-        private DateTimeOffset nextNativeSampleAtUtc = DateTimeOffset.MinValue;
 
         internal RuntimeLanguageSource(Func<string?>? nativeLanguageProvider = null)
         {
@@ -23,8 +20,6 @@ namespace DTMAPI.Core.Services
         internal void SetNativeLanguageProvider(Func<string?>? provider)
         {
             nativeLanguageProvider = provider;
-            cachedNativeLanguage = string.Empty;
-            nextNativeSampleAtUtc = DateTimeOffset.MinValue;
         }
 
         internal string GetRequestedLanguage()
@@ -38,32 +33,14 @@ namespace DTMAPI.Core.Services
                 return requested;
             }
 
-            string native = GetNativeLanguage();
+            string? native = nativeLanguageProvider?.Invoke()?.Trim();
             return string.IsNullOrWhiteSpace(native)
                 ? CultureInfo.CurrentUICulture.Name
-                : native;
-        }
-
-        private string GetNativeLanguage()
-        {
-            DateTimeOffset now = DateTimeOffset.UtcNow;
-            if (now < nextNativeSampleAtUtc)
-                return cachedNativeLanguage;
-
-            nextNativeSampleAtUtc = now + NativeSampleInterval;
-            try
-            {
-                cachedNativeLanguage = nativeLanguageProvider?.Invoke()?.Trim() ?? string.Empty;
-            }
-            catch
-            {
-                cachedNativeLanguage = string.Empty;
-            }
-            return cachedNativeLanguage;
+                : native!;
         }
     }
 
-    internal sealed partial class TranslationService : ITranslationHelper
+    internal sealed class TranslationService : ITranslationHelper
     {
         private static readonly string[][] AliasGroups =
         {
@@ -250,7 +227,7 @@ namespace DTMAPI.Core.Services
             CatalogLoadResult result = ReadDictionary(path);
             catalogs[path] = result;
             if (!result.IsAvailable)
-                logWarning?.Invoke("DTMAPI translation catalog is unavailable and will be skipped: " + path + ".");
+                logWarning?.Invoke("无法读取语言文件 i18n/" + Path.GetFileName(path) + "，将使用备用语言。");
             return result;
         }
 

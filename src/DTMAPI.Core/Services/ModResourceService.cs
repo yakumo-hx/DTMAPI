@@ -5,16 +5,15 @@ using DTMAPI.Abstractions.Internal;
 
 namespace DTMAPI.Core.Services
 {
-    internal sealed class ModResourceService : IModResourceHelper
+    internal sealed class ModResourceService : IPackageResourceReader
     {
-        internal const int MaxBytes = 12 * 1024 * 1024;
         private readonly string root;
         private readonly Action ensureActive;
         internal ModResourceService(string root, Action ensureActive)
         { this.root = root; this.ensureActive = ensureActive; }
 
-        public OwnerDataResult<byte[]> ReadBytes(string key)
-            => ReadBytes(key, MaxBytes);
+        public PackageFileResult<byte[]> ReadBytes(string key)
+            => ReadBytes(key, int.MaxValue);
 
         internal PackageResourceReference BackgroundReference(string key, string sourceIdentity)
         {
@@ -55,7 +54,7 @@ namespace DTMAPI.Core.Services
             private readonly ModResourceService source;
             internal ResourceReference(ModResourceService source, string key) { this.source = source; Key = key; }
             public string Key { get; }
-            public OwnerDataResult<long> GetLength()
+            public PackageFileResult<long> GetLength()
             {
                 source.ensureActive();
                 try
@@ -63,28 +62,28 @@ namespace DTMAPI.Core.Services
                     using (var stream = new FileStream(OwnerFilePath.Resolve(source.root, Key), FileMode.Open, FileAccess.Read, FileShare.Read))
                     {
                         long length = stream.Length; source.ensureActive();
-                        return new OwnerDataResult<long>(OwnerDataStatus.Found, length);
+                        return new PackageFileResult<long>(PackageFileStatus.Found, length);
                     }
                 }
-                catch (FileNotFoundException) { return new OwnerDataResult<long>(OwnerDataStatus.Missing, 0); }
-                catch (DirectoryNotFoundException) { return new OwnerDataResult<long>(OwnerDataStatus.Missing, 0); }
-                catch (UnauthorizedAccessException) { return new OwnerDataResult<long>(OwnerDataStatus.AccessDenied, 0); }
-                catch (IOException) { return new OwnerDataResult<long>(OwnerDataStatus.IoError, 0); }
+                catch (FileNotFoundException) { return new PackageFileResult<long>(PackageFileStatus.Missing, 0); }
+                catch (DirectoryNotFoundException) { return new PackageFileResult<long>(PackageFileStatus.Missing, 0); }
+                catch (UnauthorizedAccessException) { return new PackageFileResult<long>(PackageFileStatus.AccessDenied, 0); }
+                catch (IOException) { return new PackageFileResult<long>(PackageFileStatus.IoError, 0); }
             }
-            public OwnerDataResult<byte[]> ReadBytes(int maximumBytes) => source.ReadBytes(Key, maximumBytes);
+            public PackageFileResult<byte[]> ReadBytes(int maximumBytes) => source.ReadBytes(Key, maximumBytes);
         }
 
-        private OwnerDataResult<byte[]> ReadBytes(string key, int maximumBytes)
+        private PackageFileResult<byte[]> ReadBytes(string key, int maximumBytes)
         {
             ensureActive();
-            if (maximumBytes <= 0 || maximumBytes > MaxBytes) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
+            if (maximumBytes <= 0) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
             key = OwnerFilePath.NormalizeKey(key);
             try
             {
                 using (var stream = new FileStream(OwnerFilePath.Resolve(root, key), FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     if (stream.Length > maximumBytes)
-                        return new OwnerDataResult<byte[]>(OwnerDataStatus.IoError, null, message: "Package resource exceeds the requested bounded read limit (maximum 12 MiB).");
+                        return new PackageFileResult<byte[]>(PackageFileStatus.IoError, null, message: "Package resource is too large for the requested byte array.");
                     var bytes = new byte[(int)stream.Length];
                     int offset = 0;
                     while (offset < bytes.Length)
@@ -95,13 +94,13 @@ namespace DTMAPI.Core.Services
                     }
                     if (stream.ReadByte() != -1) throw new IOException("Package resource changed while reading.");
                     ensureActive();
-                    return new OwnerDataResult<byte[]>(OwnerDataStatus.Found, bytes);
+                    return new PackageFileResult<byte[]>(PackageFileStatus.Found, bytes);
                 }
             }
-            catch (FileNotFoundException) { return new OwnerDataResult<byte[]>(OwnerDataStatus.Missing, null); }
-            catch (DirectoryNotFoundException) { return new OwnerDataResult<byte[]>(OwnerDataStatus.Missing, null); }
-            catch (UnauthorizedAccessException) { return new OwnerDataResult<byte[]>(OwnerDataStatus.AccessDenied, null, message: "Package resource access denied."); }
-            catch (IOException) { return new OwnerDataResult<byte[]>(OwnerDataStatus.IoError, null, message: "Package resource could not be read."); }
+            catch (FileNotFoundException) { return new PackageFileResult<byte[]>(PackageFileStatus.Missing, null); }
+            catch (DirectoryNotFoundException) { return new PackageFileResult<byte[]>(PackageFileStatus.Missing, null); }
+            catch (UnauthorizedAccessException) { return new PackageFileResult<byte[]>(PackageFileStatus.AccessDenied, null, message: "Package resource access denied."); }
+            catch (IOException) { return new PackageFileResult<byte[]>(PackageFileStatus.IoError, null, message: "Package resource could not be read."); }
         }
     }
 }

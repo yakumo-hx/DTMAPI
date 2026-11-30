@@ -41,19 +41,16 @@ namespace DTMAPI.MoreSaves
         internal const int PageSize = 12;
         internal const int PageCount = 5;
         private readonly IMoreSavesPageHost host;
-        private readonly Func<bool> ownsNative;
         private MoreSavesArchive[] archives = Array.Empty<MoreSavesArchive>();
         private readonly Dictionary<int, MoreSavesArchive> summaries = new Dictionary<int, MoreSavesArchive>();
         private int selectionRevision;
         private int launchRevision;
-        private int? loadingTransition;
-        private bool retired;
         private MoreSavesArchive? renameTarget;
         private int renameRevision;
         internal string DraftName { get; private set; } = string.Empty;
 
-        internal MoreSavesPageSession(IMoreSavesPageHost host, Func<bool> ownsNative)
-        { this.host = host; this.ownsNative = ownsNative; }
+        internal MoreSavesPageSession(IMoreSavesPageHost host)
+        { this.host = host; }
         internal bool IsOpen { get; private set; }
         internal int Page { get; private set; }
         internal int Cell { get; private set; }
@@ -61,9 +58,7 @@ namespace DTMAPI.MoreSaves
 
         internal void Open()
         {
-            if (retired || !ownsNative()) throw new InvalidOperationException("MoreSaves page has no native owner.");
             launchRevision++;
-            loadingTransition = null;
             IsOpen = true;
             Page = 0;
             Cell = 0;
@@ -78,20 +73,9 @@ namespace DTMAPI.MoreSaves
             // Native loading closes this UI before its deferred callback. Do not revoke an accepted handoff here.
         }
 
-        internal void Retire()
-        {
-            bool cancelOwnTransition = loadingTransition == launchRevision;
-            loadingTransition = null;
-            retired = true;
-            summaries.Clear();
-            launchRevision++;
-            Close();
-            if (cancelOwnTransition) host.RejectLoad();
-        }
-
         internal bool TurnPage(int delta)
         {
-            if (!Usable || Math.Abs(delta) != 1 || Page + delta < 0 || Page + delta >= PageCount) return false;
+            if (!IsOpen || Page + delta < 0 || Page + delta >= PageCount) return false;
             Page += delta;
             Refresh();
             return true;
@@ -99,7 +83,7 @@ namespace DTMAPI.MoreSaves
 
         internal void SelectCell(int cell)
         {
-            if (!Usable || cell < 0 || cell >= PageSize) return;
+            if (!IsOpen || cell < 0 || cell >= PageSize) return;
             bool changed = Cell != cell;
             if (changed) selectionRevision++;
             Cell = cell;
@@ -109,7 +93,7 @@ namespace DTMAPI.MoreSaves
 
         internal void Refresh()
         {
-            if (!Usable) return;
+            if (!IsOpen) return;
             selectionRevision++;
             var next = new MoreSavesArchive[PageSize];
             for (int cell = 0; cell < PageSize; cell++)
@@ -140,16 +124,14 @@ namespace DTMAPI.MoreSaves
                 if (!CurrentSelection(archive, selection)) return;
                 if (!host.Matches(archive)) { host.Notice("target.changed"); return; }
                 int launch = ++launchRevision;
-                loadingTransition = launch;
                 bool dispatched = false;
                 host.HandoffLoad(() =>
                 {
                     if (dispatched) return;
                     dispatched = true;
                     // A replaced request has no right to close a newer panel or loading transition.
-                    if (retired || launch != launchRevision) return;
-                    loadingTransition = null;
-                    if (!ownsNative() || !host.Matches(archive))
+                    if (launch != launchRevision) return;
+                    if (!host.Matches(archive))
                     { host.RejectLoad(); return; }
                     host.Load(archive.Availability == ArchiveAvailability.Empty, archive.Index);
                 });
@@ -186,7 +168,6 @@ namespace DTMAPI.MoreSaves
             if (!CurrentSelection(archive, selection)) return;
             if (result.Status != MoreSavesOperationStatus.Success) { host.NoticeOperation("copy", result); return; }
             int target = result.Index;
-            if (target < 0 || target >= PageSize * PageCount) throw new InvalidOperationException("Native copy returned an invalid slot.");
             Page = target / PageSize;
             Cell = target % PageSize;
             Refresh();
@@ -231,13 +212,12 @@ namespace DTMAPI.MoreSaves
             host.Notice("rename.success");
         }
 
-        private bool Usable => IsOpen && !retired && ownsNative();
         private bool CurrentSelection(MoreSavesArchive archive, int revision) =>
-            Usable && revision == selectionRevision && GlobalIndex == archive.Index;
+            IsOpen && revision == selectionRevision && GlobalIndex == archive.Index;
 
         private MoreSavesArchive? Capture(bool allowEmpty)
         {
-            if (!Usable) return null;
+            if (!IsOpen) return null;
             MoreSavesArchive archive = archives[Cell];
             if (archive.Availability == ArchiveAvailability.Unavailable || !host.Matches(archive))
             { host.Notice("archive.unavailable"); return null; }

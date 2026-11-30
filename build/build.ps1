@@ -33,12 +33,4 @@ else {
 if (-not $SkipTests) {
     & "$PSScriptRoot\test-unit.ps1" -Configuration $Configuration -NoBuild
     if ($LASTEXITCODE -ne 0) { throw 'Unit source suites failed.' }
-    foreach ($testProject in @(
-        'tests\DTMAPI.MultiPlatformInstaller.Tests\DTMAPI.MultiPlatformInstaller.Tests.csproj'
-    )) {
-        & $dotnet run --project (Join-Path $repo $testProject) -c $Configuration --no-build
-        if ($LASTEXITCODE -ne 0) {
-            throw "Tests failed: $testProject"
-        }
-    }
 }

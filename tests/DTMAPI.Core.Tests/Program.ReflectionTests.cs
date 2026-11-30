@@ -20,10 +20,10 @@ namespace DTMAPI.UnitTests
             var owners = new OwnerServiceManager();
             var a = owners.Create("reflection.a", () => { }, runtimeThread, ensureReflectionOwnerAlive: () => { });
             var b = owners.Create("reflection.b", () => { }, runtimeThread, ensureReflectionOwnerAlive: () => { });
-            var helper = new DtmHelper(null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, a);
+            var helper = new DtmHelper(null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, a);
             IReflectionHelper reflection = helper.GetReflection();
             Assert(ReferenceEquals(reflection, helper.GetOptionalService<IReflectionHelper>()), "Reflection uses the existing exact optional service slot.");
-            var oldHelper = new DtmHelper(null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
+            var oldHelper = new DtmHelper(null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
             ReflectionReject<NotSupportedException>(() => oldHelper.GetReflection());
             var target = new ReflectionChild();
             var heldA = reflection.GetProperty<string>(target, "Text");
@@ -31,12 +31,11 @@ namespace DTMAPI.UnitTests
             using var method = reflection.GetMethod(target, "Overload", new[] { typeof(int) });
             Assert(method.Invoke<string>(8) == "int:8", "Reflection executes synchronously on the runtime thread.");
             Task.Run(() => ReflectionReject<InvalidOperationException>(() => helper.GetReflection())).GetAwaiter().GetResult();
-            var result = owners.RemoveOwner("reflection.a", ModOwnerCleanupReason.EntryFailed);
-            Assert(result.RemainingResources == 0 && result.FailureCount == 0, "Owner participant closes reflection service.");
+            owners.RemoveOwner("reflection.a");
             ReflectionReject<ObjectDisposedException>(() => heldA.GetValue());
             ReflectionReject<ObjectDisposedException>(() => reflection.GetField<int>(target, "hidden"));
             Assert(heldB.GetValue() == "text", "Closing owner A leaves owner B functional.");
-            owners.RemoveOwner("reflection.b", ModOwnerCleanupReason.RuntimeShutdown);
+            owners.RemoveOwner("reflection.b");
             ReflectionReject<ObjectDisposedException>(() => heldB.GetValue());
         }
 
@@ -94,23 +93,16 @@ namespace DTMAPI.UnitTests
             ReflectionReject<NotSupportedException>(() => scope.Method(boxed, "Increment").Invoke());
         }
 
-        private static void ReflectionMetadataUsesTypeIdentityAndBoundedCache()
+        private static void ReflectionMetadataUsesTypeIdentity()
         {
             string fullName = "Same.Namespace.NativeShape";
             Type first = ReflectionDynamicType(fullName, 11, 1);
             using var scope = new ReflectionScope();
             Assert(!scope.TryStaticField<int>(first, "LaterOnly", out _), "Missing metadata before another assembly loads.");
-            Type second = ReflectionDynamicType(fullName, 22, 600);
+            Type second = ReflectionDynamicType(fullName, 22, 2);
             Assert(first.FullName == second.FullName && first.Assembly != second.Assembly, "Fixture requires equal names and distinct CLR type identities.");
             Assert(scope.StaticField<int>(first, "F0").GetValue() == 11 && scope.StaticField<int>(second, "F0").GetValue() == 22, "Cache must never alias same FullName across assemblies.");
             Assert(scope.StaticField<int>(second, "LaterOnly").GetValue() == 22, "Late loaded type is not poisoned by another type's Missing result.");
-            for (int i = 0; i < 600; i++)
-            {
-                using var member = scope.StaticField<int>(second, "F" + i);
-                member.GetValue();
-            }
-            Assert(ReflectionMetadata.Count <= ReflectionMetadata.Capacity, "Successful metadata cache remains bounded while resolving members.");
-            Assert(scope.StaticField<int>(first, "F0").GetValue() == 11, "Eviction and re-resolution preserve exact identity.");
         }
 
         private static void ReflectionScopeClosesBindingsAndReleasesTargetRoots()

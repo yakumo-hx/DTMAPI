@@ -54,9 +54,9 @@ Mod 工程的实际名称以其目录中的 `.csproj` 为准。游戏编译引�
 ./build/build-release-workshop-packages.ps1 -ModsOnly -Mod MoreSaves -ProductsPath <products.json> -ProductSourceRoot <source-root> -AssetRoot <artwork-root>
 ```
 
-产品清单是 JSON 数组，每项包含 `sourceRoot`、`workshopId` 和 `uploadFolder`。`sourceRoot` 相对于 `ProductSourceRoot`，后者默认为公开源码根目录。产品名称、说明、版本和最低 Runtime 版本从各自的 `info.json` 读取。
+产品清单是 JSON 数组，每项包含 `sourceRoot`、`workshopId` 和 `uploadFolder`；Runtime 那一项写 `workshopIds`，列两个条目。`sourceRoot` 相对于 `ProductSourceRoot`，后者默认为公开源码根目录。产品名称、说明、版本和最低 Runtime 版本从各自的 `info.json` 读取。
 
-`-RuntimeOnly` 生成 Windows 和多平台 Runtime 包。两个包共用运行时与 C# 安装器；多平台包还包含 Linux 安装程序。Runtime 文件清单在 `windows-installer/RuntimePackageFiles.cs`。
+`-RuntimeOnly` 只生成一个 Runtime 包，两个工坊条目共用。Windows 双击 `DTMAPI-Installer.exe`，Linux 运行 `bash ./dtmapi-installer.sh`，从菜单选择安装或更新、卸载、导出日志。Runtime 文件清单在 `windows-installer/RuntimePackageFiles.cs`。
 
 `-ModsOnly` 只生成 Mod。`-Mod` 可用源码文件夹名、UniqueID 或上传文件夹名选择产品。不传这些选项时，生成清单中的全部产品。
 

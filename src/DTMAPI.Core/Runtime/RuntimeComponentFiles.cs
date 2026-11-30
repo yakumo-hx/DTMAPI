@@ -14,7 +14,6 @@ namespace DTMAPI.Core.Runtime
             ["DTMAPI.RuntimeModules"] = "modules",
             ["DTMAPI.AudioContent"] = "audio", ["DTMAPI.AudioPreparation"] = "audio", ["DTMAPI.Modules.Audio"] = "audio",
             ["DTMAPI.AnimalContent"] = "animals", ["DTMAPI.Modules.Animals"] = "animals",
-            ["DTMAPI.MonsterContent"] = "monsters", ["DTMAPI.Modules.Monsters"] = "monsters"
         };
         internal RuntimeComponentFiles(string game) { root = Path.Combine(game, "DTMAPI", "components"); AppDomain.CurrentDomain.AssemblyResolve += Resolve; }
         internal string DirectoryFor(string component) => Path.Combine(root, Components[component]);

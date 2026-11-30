@@ -79,25 +79,6 @@
           }
         }
       }
-    },
-    "ContentPackFor": {
-      "type": "object",
-      "required": [
-        "HostId",
-        "Schema",
-        "ContractVersionRange"
-      ],
-      "properties": {
-        "HostId": {
-          "type": "string"
-        },
-        "Schema": {
-          "type": "string"
-        },
-        "ContractVersionRange": {
-          "$ref": "#/$defs/range"
-        }
-      }
     }
   },
   "$defs": {

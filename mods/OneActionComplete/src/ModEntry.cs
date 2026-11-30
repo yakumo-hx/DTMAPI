@@ -1,45 +1,32 @@
 using System;
+using DolocTown;
+using HarmonyLib;
+using UnityEngine;
 using global::DTMAPI.Abstractions;
 
 namespace Yuuka.DTMAPI.OneActionComplete
 {
-    public sealed class ModEntry : DtmMod, IDisposable
+    public sealed class ModEntry : DtmMod
     {
         private IDtmHelper helper = null!;
         private OneActionConfig config = new OneActionConfig();
-        private OneActionNativeRuntime? nativeRuntime;
-        private bool disposed;
-
         public override void Entry(IDtmHelper helper)
         {
-            if (disposed) throw new ObjectDisposedException(nameof(ModEntry));
-            if (nativeRuntime != null) throw new InvalidOperationException("OneActionComplete has already entered.");
-            this.helper = helper ?? throw new ArgumentNullException(nameof(helper));
+            this.helper = helper;
             config = helper.ReadConfig<OneActionConfig>();
-            nativeRuntime = new OneActionNativeRuntime(helper.Monitor);
-            try
-            {
-                nativeRuntime.Configure(config);
-                nativeRuntime.InstallHooksAtomically();
-                RegisterConfigMenu();
-                helper.Monitor.Log("OneActionComplete ProductNative ready owner=" + OneActionHookInstaller.HarmonyOwner + "; patches=" + nativeRuntime.InstalledPatchCount + ".");
-            }
-            catch (Exception entryFailure)
-            {
-                try { nativeRuntime.DeactivateOwner(); }
-                catch (Exception cleanupFailure) { throw new AggregateException("OneActionComplete Entry and rollback failed.", entryFailure, cleanupFailure); }
-                nativeRuntime = null;
-                throw;
-            }
+            OneActionCallbacks.Engine = new OneActionEngine(helper.Monitor);
+            OneActionCallbacks.Engine.Configure(config);
+            RegisterConfigMenu();
+            var harmony = new Harmony("Yuuka.DTMAPI.OneActionComplete.Native");
+            harmony.Patch(AccessTools.Method(typeof(ToolCollider), "HandleTools", new[] { typeof(Collider2D) }),
+                prefix: Callback(nameof(OneActionCallbacks.ToolColliderHandleToolsPrefix)),
+                postfix: Callback(nameof(OneActionCallbacks.ToolColliderHandleToolsPostfix)));
+            harmony.Patch(AccessTools.Method(typeof(AgentStateInteract), "OnExit", Type.EmptyTypes),
+                prefix: Callback(nameof(OneActionCallbacks.AgentStateInteractExitPrefix)),
+                postfix: Callback(nameof(OneActionCallbacks.AgentStateInteractExitPostfix)));
         }
 
-        public void Dispose()
-        {
-            if (disposed) return;
-            nativeRuntime?.DeactivateOwner();
-            nativeRuntime = null;
-            disposed = true;
-        }
+        private static HarmonyMethod Callback(string name) => new HarmonyMethod(typeof(OneActionCallbacks), name);
 
         private void RegisterConfigMenu()
         {
@@ -48,7 +35,7 @@ namespace Yuuka.DTMAPI.OneActionComplete
             menu.Register(helper.ModManifest, () => config = new OneActionConfig(), () =>
             {
                 helper.WriteConfig(config);
-                nativeRuntime!.Configure(config);
+                OneActionCallbacks.Engine.Configure(config);
             });
             menu.SetDisplayName(helper.ModManifest, () => T("mod.name", helper.ModManifest.Name));
             menu.AddBoolOption(helper.ModManifest, () => T("config.trees.name", "Trees"), () => string.Empty, () => config.CompleteTrees, value => config.CompleteTrees = value);

@@ -171,26 +171,6 @@ namespace DTMAPI.Abstractions
         public override string ToString() => IsBound ? Id : "None";
     }
 
-    public readonly struct DtmButtonState
-    {
-        public DtmButtonState(DtmButton button, bool isDown, bool wasPressed, bool wasReleased)
-        {
-            Button = button;
-            IsDown = isDown;
-            WasPressed = wasPressed;
-            WasReleased = wasReleased;
-        }
-
-        public DtmButton Button { get; }
-
-        public bool IsDown { get; }
-
-        public bool WasPressed { get; }
-
-        public bool WasReleased { get; }
-    }
-
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.5.3", Notes = "A single physical chord such as F6 or LeftControl+F6.")]
     public sealed class DtmKeybind : IEquatable<DtmKeybind>
     {
         private readonly DtmButton[] buttons;
@@ -311,7 +291,6 @@ namespace DTMAPI.Abstractions
         }
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.5.3", Notes = "A keybind list can contain multiple candidate chords, e.g. Equals, KeypadPlus.")]
     public sealed class DtmKeybindList : IEquatable<DtmKeybindList>
     {
         private readonly DtmKeybind[] keybinds;
@@ -556,7 +535,6 @@ namespace DTMAPI.Abstractions
         Gameplay = 3
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.5.3", Notes = "Owner-bound keybind registration handle. Dispose releases the root.")]
     public interface IInputRegistration : IDisposable
     {
         string Id { get; }

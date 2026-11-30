@@ -17,7 +17,7 @@ namespace DTMAPI.UnitTests
             foreach (string name in retired)
                 Assert(api.GetType(name, false) == null, "Retired public type remains: " + name);
             Assert(api.GetForwardedTypes().Length == 0, "Retirement must not leave forwarded compatibility shells.");
-            foreach (Type current in new[] { typeof(IDtmHelper), typeof(IModRegistry), typeof(IItemDisplayNameApi), typeof(IContentQueryHelper), typeof(ICropHarvestingApi) })
+            foreach (Type current in new[] { typeof(IDtmHelper), typeof(IModRegistry), typeof(IItemDisplayNameApi), typeof(IContentQueryHelper) })
                 Assert(current.IsPublic && current.Assembly == api, "Current contract must remain available: " + current.FullName);
             Assert(api.GetName().Version == new Version(0, 5, 3, 0), "Assembly identity remains 0.5.3.0.");
         }

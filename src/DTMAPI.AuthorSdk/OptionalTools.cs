@@ -39,16 +39,9 @@ internal static class OptionalTools
         bool code = command.Positionals[0] == "codemod";
         // UniqueIDs may contain hyphens or numeric segments; they are not C# namespaces.
         const string codeNamespace = "DtmApiMod";
-        var manifest = new JsonObject { ["ManifestVersion"] = 2, ["UniqueID"] = id, ["Type"] = code ? "CodeMod" : "ContentPack", ["MinimumDTMApiVersion"] = "0.7.5" };
+        var manifest = new JsonObject { ["ManifestVersion"] = 2, ["UniqueID"] = id, ["Type"] = code ? "CodeMod" : "ContentPack", ["MinimumDTMApiVersion"] = typeof(OptionalTools).Assembly.GetName().Version!.ToString(3) };
         if (code) { manifest["EntryDll"] = "Content/DTMAPI/" + id + ".dll"; manifest["EntryType"] = codeNamespace + ".ModEntry"; }
         if (code && command.Option("harmony-owner").Length > 0) manifest["HarmonyOwner"] = command.Option("harmony-owner");
-        string host = command.Option("host");
-        if (host.Length > 0)
-        {
-            manifest["ContentPackFor"] = new JsonObject { ["HostId"] = Id(host), ["Schema"] = command.Option("content-schema", "author.content/1"),
-                ["ContractVersionRange"] = new JsonObject { ["minimumInclusive"] = command.Option("host-contract", "1.0.0"), ["includePrerelease"] = false } };
-            Directory.CreateDirectory(Path.Combine(root, "package", "PackData"));
-        }
         string content = Path.Combine(root, "package", "Content", "DTMAPI"); Directory.CreateDirectory(content);
         WriteJson(Path.Combine(content, "manifest.json"), manifest);
         WriteJson(Path.Combine(root, "package", "info.json"), new { name = command.Option("name", id), author = command.Option("author", ""), version = command.Option("version", "1.0.0"), description = command.Option("description", "") });
@@ -83,6 +76,10 @@ namespace {{codeNamespace}}
     }
 }
 """);
+            // 给 AI 读的规则。Codex 这类工具会自动读工程根目录的 AGENTS.md。
+            using Stream rules = typeof(OptionalTools).Assembly.GetManifestResourceStream("AI-RULES.md")!;
+            using FileStream agents = File.Create(Path.Combine(root, "AGENTS.md"));
+            rules.CopyTo(agents);
         }
         File.WriteAllText(Path.Combine(root, "README.md"), (code ? "Build with dotnet build. API and game reference DLLs must use Private=false. " : "Edit the package content directly. ") + "The package directory can be copied to official MODS, or passed to dtmapi-author pack/deploy. Enable it in the game's Mod page.\n");
         return Report(command.Name, root, root);

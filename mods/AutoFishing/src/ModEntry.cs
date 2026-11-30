@@ -24,7 +24,6 @@ namespace Yuuka.DTMAPI.AutoFishing
             value.Events.GameLoop.ReturnedToTitle += Returned;
             value.Events.GameLoop.GameLaunched += Launched;
             RegisterMenu();
-            Monitor.Log("Independent AutoFishing ready; DTMAPI keybind=" + config.ToggleKey + "; automation starts disabled.");
         }
 
         private void KeyPressed(object? sender, KeybindPressedEventArgs e)
@@ -32,7 +31,7 @@ namespace Yuuka.DTMAPI.AutoFishing
             if (e.OwnerId == Manifest.UniqueID && e.KeybindId == "toggle") fishing?.Toggle();
         }
         private void Tick(object? sender, UpdateTickedEventArgs e) => fishing?.Tick();
-        private void Returned(object? sender, ReturnedToTitleEventArgs e) => fishing?.Stop("returned-to-title");
+        private void Returned(object? sender, ReturnedToTitleEventArgs e) => fishing?.Stop("回到标题页");
         private void Launched(object? sender, GameLaunchedEventArgs e) => RegisterMenu();
 
         private void RegisterMenu()
@@ -40,16 +39,12 @@ namespace Yuuka.DTMAPI.AutoFishing
             if (helper == null || menuRegistered) return;
             var menu = helper.ModRegistry.GetApi<IDtmConfigMenuApi>("DTMAPI.ModConfigMenu");
             if (menu == null) return;
-            menu.Register(Manifest, () =>
-            {
-                config = new AutoFishingConfig();
-                fishing!.Configure(config);
-                key!.Update(config.ToggleKey);
-            }, () =>
+            // 重置只换配置页里待保存的值。按键和钓鱼用的配置等保存写盘后再换，点取消就什么都没变。
+            menu.Register(Manifest, () => config = new AutoFishingConfig(), () =>
             {
                 config.Normalize();
-                key!.Update(config.ToggleKey);
                 helper.WriteConfig(config);
+                key!.Update(config.ToggleKey);
                 fishing!.Configure(config);
             });
             menu.SetDisplayName(Manifest, () => "自动钓鱼");

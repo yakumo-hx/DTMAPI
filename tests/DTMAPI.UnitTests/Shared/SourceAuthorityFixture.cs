@@ -23,31 +23,6 @@ namespace DTMAPI.UnitTests
     internal static partial class Program
     {
 
-        private static void WriteAuthorSourceSelectionState(
-            string gameDir,
-            string uniqueId,
-            string mode,
-            string sourcePath,
-            bool playerReproductionActive,
-            string? storedGameRoot = null,
-            string? expectedTreeSha256 = null)
-        {
-            string statePath = AuthorSourceStateStore.GetSourceStatePath(gameDir);
-            Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
-            string treeSha256 = expectedTreeSha256 ?? (Directory.Exists(sourcePath) ? AuthorFileTreeDigest.Compute(sourcePath) : string.Empty);
-            File.WriteAllText(
-                statePath,
-                "{ \"schemaVersion\": 1, \"gameRoot\": \"" + JsonEscapeForTest(storedGameRoot ?? gameDir) +
-                "\", \"playerReproductionActive\": " + (playerReproductionActive ? "true" : "false") +
-                ", \"reproductionSnapshotId\": \"unit-test-snapshot\", \"selections\": [{ \"uniqueId\": \"" + JsonEscapeForTest(uniqueId) +
-                "\", \"mode\": \"" + JsonEscapeForTest(mode) + "\", \"sourcePath\": \"" + JsonEscapeForTest(sourcePath) +
-                "\", \"expectedTreeSha256\": \"" + JsonEscapeForTest(treeSha256) + "\" }] }");
-        }
-
-        private static string JsonEscapeForTest(string value) => value
-            .Replace("\\", "\\\\")
-            .Replace("\"", "\\\"");
-
         private static void WriteSourceAuthorityContentPack(string root, string uniqueId, string name)
         {
             Directory.CreateDirectory(root);

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 namespace DTMAPI.Abstractions
 {
-    [DtmApiStatus(DtmApiStatus.Stable, Since = "0.1.0")]
     public interface IDtmConfigMenuApi
     {
         void Register(IManifest mod, Action reset, Action save, bool titleScreenOnly = false);
@@ -40,10 +39,8 @@ namespace DTMAPI.Abstractions
         IReadOnlyList<string> GetPendingRestartChanges();
         bool HasUnnotifiedRestartChanges();
         void AcknowledgeRestartChanges();
-        void ConfigureDiagnostics(
-            Action<string, string, string, string>? recordOwnerRegistration,
-            Action<string, string, int, string>? recordOwnerCleanup,
-            Action<string, string, string, string, bool, string>? recordPreviewAudit);
+        // 有 Mod 注册配置页时通知一次，参数是这个 Mod 的 UniqueID。
+        void OnPageRegistered(Action<string> callback);
     }
 
     internal interface IOwnerBoundApiFactory
@@ -63,7 +60,6 @@ namespace DTMAPI.Abstractions
         int RemoveOwner(string ownerId, string reason);
     }
 
-    [DtmApiStatus(DtmApiStatus.Experimental, Since = "0.5.3", Notes = "Optional config-menu capability for keybind rows with an explicit Reset value.")]
     public interface IDtmConfigMenuKeybindDefaultsApi
     {
         void AddKeybindOption(IManifest mod, Func<string> name, Func<string> tooltip, Func<string> getValue, Action<string> setValue, Func<string> getDefaultValue);

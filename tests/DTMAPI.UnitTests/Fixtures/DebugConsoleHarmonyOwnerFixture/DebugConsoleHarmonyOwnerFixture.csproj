@@ -8,7 +8,7 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../../../mods/DebugConsole/src/**/*.cs" Link="Product/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../../../../mods/DebugConsole/src/Native/DebugConsoleHookInstaller.cs;../../../../mods/DebugConsole/src/Native/DebugConsoleInput*.cs;../../../../mods/DebugConsole/src/Native/ConsoleModes.cs" Link="Product/%(RecursiveDir)%(Filename)%(Extension)" />
     <ProjectReference Include="..\DebugConsoleNativeFixture\DebugConsoleNativeFixture.csproj" />
     <ProjectReference Include="..\..\..\..\src\DTMAPI.Abstractions\DTMAPI.Abstractions.csproj" />
     <ProjectReference Include="..\..\..\..\src\DTMAPI.Core\DTMAPI.Core.csproj" />

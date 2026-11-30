@@ -80,9 +80,23 @@ namespace DolocTown
 }
 public static class DolocAPI
 {
+    public static DolocTown.GameStateMachine? userInput;
     public static UnityEngine.Camera mainCamera { get; set; } = new UnityEngine.Camera();
     public static DolocTown.CameraController cameraController { get; set; } = new DolocTown.CameraController();
     public static DolocTown.BackgroundRenderer envBackgroundEx { get; set; } = new DolocTown.BackgroundRenderer();
     public static DolocTown.EnvCovariantController EnvCovariantController { get; set; } = new DolocTown.EnvCovariantController();
     [MethodImpl(MethodImplOptions.NoInlining)] public static void SetEnvCamera(UnityEngine.Vector2 a, UnityEngine.Vector2 b, bool c, bool d, bool e) { }
+}
+
+namespace DolocTown
+{
+    public static class CaptureScreenHelper
+    {
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static void CaptureFullRoomScaleCamera() => DolocAPI.mainCamera.orthographicSize = 31;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static void RestoreWaterUVInfos() { }
+    }
+    public sealed class PhotoState { }
+    public sealed class GameStateMachine { public object? CurrentState; }
 }
